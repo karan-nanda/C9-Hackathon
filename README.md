@@ -19,12 +19,23 @@ npm run build    # static site in dist/
 
 ## GRID data
 
-The repo ships with **sample** stats (`public/stats.json`, marked as SAMPLE in the UI). To use real data, download GRID series-state JSON files into a folder, then run:
+The stats combine two sources:
 
-```sh
-npm run ingest -- path/to/series-state-folder
-```
+- **GRID** (official hackathon data): LCS, LEC and LTA for 2025–2026, plus LCK for 2025. Each game has its full 20-action draft. GRID doesn't record roles, so the ingest works them out: the jungler has the most jungle-monster kills, the support has the fewest minion kills, and top, mid and bot come from where players are at their first level-ups.
+- **[Leaguepedia](https://lol.fandom.com)** ([CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/)): LPL, plus LCK after GRID's coverage ends. It's fetched from the public Cargo API and cached in `data/leaguepedia.json`. Pass `--refresh` to fetch it again.
 
-This rewrites `public/stats.json`. Teams are matched by their GRID name, so type the team names exactly (the team inputs autocomplete them).
+1. Clone the data repo **next to** this project, not inside it:
+   ```sh
+   git clone https://github.com/cloud9esports/stl-hackathon-2026-grid-starter ../stl-hackathon-2026-grid-starter
+   ```
+2. Build the stats (takes about 2 minutes):
+   ```sh
+   npm run ingest                       # all games
+   npm run ingest -- --since=2026-01-01 # current-season meta only
+   npm run ingest -- --data=D:/path/to/stl-hackathon-2026-grid-starter
+   ```
+   This reads each series' final GRID state (`games[].draftActions`, team results) and writes `public/grid-stats.json`.
+
+`public/grid-stats.json` is **gitignored**, because the GRID data license forbids committing or redistributing the data or anything derived from it. Without that file, the app falls back to `public/stats.json`, which holds randomly generated **sample** data and is labeled that way in the UI.
 
 Champion names and icons come from Riot's public Data Dragon CDN.
