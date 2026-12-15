@@ -72,6 +72,16 @@ export function aggregate(seriesStates: any[], since = ''): Stats {
       // the same index on each team is the lane opponent.
       const mine = (me.laneOrder ?? []).map(key);
       const theirs = (them.laneOrder ?? []).map(key);
+      // per-team role pools (needs only this team's lane order)
+      if (mine.length === 5) {
+        const pools = (byId[me.id].pools ??= [{}, {}, {}, {}, {}]);
+        mine.forEach((a: string, r: number) => {
+          if (!a) return;
+          const p = (pools[r][a] ??= [0, 0]);
+          p[0]++;
+          if (me.won) p[1]++;
+        });
+      }
       if (mine.length !== 5 || theirs.length !== 5) continue;
       mine.forEach((a: string, r: number) => {
         if (!a) return;
@@ -90,6 +100,15 @@ export function aggregate(seriesStates: any[], since = ''): Stats {
     const prev = out.teams[names[id]];
     if (!prev) { out.teams[names[id]] = t; continue; }
     prev.games += t.games;
+    if (t.pools) {
+      prev.pools ??= [{}, {}, {}, {}, {}];
+      t.pools.forEach((pool, r) => {
+        for (const [c, [n, w]] of Object.entries(pool)) {
+          const p = (prev.pools![r][c] ??= [0, 0]);
+          p[0] += n; p[1] += w;
+        }
+      });
+    }
     for (const [c, s] of Object.entries(t.champs)) {
       const p = champ(prev, c);
       p.picks += s.picks; p.wins += s.wins; p.bans += s.bans; p.early += s.early;

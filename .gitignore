@@ -1,7 +1,6 @@
 node_modules
 dist
 data
-=======
 # Sky's The Limit 2026 hackathon data: licensed, must not be committed
 stl-hackathon-2026-grid-starter/
 *.zst
@@ -11,4 +10,3 @@ stl-hackathon-2026-grid-starter/
 *.duckdb
 # derived from GRID data
 public/grid-stats.json
->>>>>>> 090bf38569f9e296485f31f86bf1caf453abb40c

@@ -1,12 +1,13 @@
 import './style.css';
 import { ORDER, type Series, type Side, act, fearlessLocked, newGame, newSeries, picks, teamOn, unavailable } from './draft.ts';
-import { type Stats, assignRoles, key, laneMatchups, mainRole, priority } from './stats.ts';
+import { ROLES, type Stats, type TeamStats, assignRoles, key, laneMatchups, mainRole, priority } from './stats.ts';
 
 type Champ = { name: string; img: string; splash: string; tags: string[] };
 const DD = 'https://ddragon.leagueoflegends.com';
 const SAVE = 'fearless-series-v1';
 const HIST = 'fearless-history-v1'; // localStorage key for finished/archived series
 const TURN = 30; // seconds, visual only: nothing auto-locks
+const POOL = 6; // comfort champions shown per player
 const TAGS = ['Fighter', 'Tank', 'Mage', 'Assassin', 'Marksman', 'Support'];
 const app = document.querySelector<HTMLDivElement>('#app')!;
 
@@ -110,6 +111,56 @@ function render() {
     return `<div class="fgame"><h4>Game ${i + 1}</h4>${row('blue')}${row('red')}</div>`;
   }).join('');
 
+  // Champion pools: for each role, the team's most-played champions there, credited to the
+  // rostered player in that role. Struck out = used in an earlier game (Fearless, gone for
+  // the series); dimmed = banned or picked in this game only. The bar = comfort picks left now.
+  const pools = (side: Side) => {
+    const team = teamOn(series, g, side);
+    const t = stats.teams[team];
+    const head = `<h3 class="display">${esc(team)} <small>comfort picks left</small></h3>`;
+    if (!t?.pools) return `<div class="panel side pools">${head}<p class="empty">No role data for this team.</p></div>`;
+    const rows = ROLES.map((role, r) => {
+      const all = Object.entries(t.pools![r]).filter(([c]) => champs.has(c))
+        .sort((a, b) => b[1][0] - a[1][0] || b[1][1] - a[1][1]); // most games, then most wins
+      const regular = all.filter(([, [n]]) => n >= 2); // drop one-off picks when there are enough others
+      const top = (regular.length >= 3 ? regular : all).slice(0, POOL);
+      const left = top.filter(([c]) => !gone.has(c)).length;
+      const frac = top.length ? left / top.length : 0;
+      const icons = top.map(([c, [n, w]]) => {
+        const why = locked.has(c) ? ' · used in an earlier game' : gone.has(c) ? ' · banned/picked this game' : '';
+        return `<span data-champ="${c}" class="${locked.has(c) ? 'burned' : gone.has(c) ? 'out' : ''}"
+          title="${esc(nameOf(c))} · ${n} game${n === 1 ? '' : 's'} · ${pct(w, n)} WR${why}">${img(c)}</span>`;
+      }).join('');
+      return `<li><div class="who"><small>${role}</small><b>${esc(t.roster?.[r] ?? role)}</b><span>${left}/${top.length}</span></div>
+        <div class="meter ${frac > 0.66 ? 'hi' : frac > 0.33 ? 'mid' : 'lo'}"><i style="width:${frac * 100}%"></i></div>
+        <div class="icons">${icons || '<em>no games</em>'}</div></li>`;
+    }).join('');
+    return `<div class="panel side pools">${head}<ul>${rows}</ul></div>`;
+  };
+
+  // Ban suggestions (ban steps only): the enemy's strongest champions still available, by
+  // their own record. Win rate is pulled toward 50% (+2 wins, +2 losses) so a 3-0 doesn't
+  // outrank a 12-6, then weighted by sqrt(games). Champions for a role the enemy has
+  // already filled this game are skipped: banning them would be wasted.
+  const recs = () => {
+    if (step?.kind !== 'ban') return '';
+    const enemy: Side = step.side === 'blue' ? 'red' : 'blue';
+    const team = teamOn(series, g, enemy);
+    const t = stats.teams[team];
+    if (!t) return '';
+    const filled = new Set(assignRoles(stats, picks(g, enemy)));
+    const list = Object.entries(t.champs)
+      .filter(([c, s]) => s.picks >= 3 && !gone.has(c) && champs.has(c) && !filled.has(teamRole(t, c)))
+      .map(([c, s]) => ({ c, s, wr: (s.wins + 2) / (s.picks + 4) }))
+      .filter(x => x.wr > 0.5)
+      .sort((a, b) => b.wr * Math.sqrt(b.s.picks) - a.wr * Math.sqrt(a.s.picks))
+      .slice(0, 3);
+    if (!list.length) return '';
+    return `<div class="recs"><small>Ban vs ${esc(team)}</small>${list.map(({ c, s }) => `<button class="rec ${c === selected ? 'on' : ''}" data-champ="${c}"
+      title="${esc(team)} picked ${esc(nameOf(c))} in ${s.picks} of ${t.games} games and won ${s.wins}; banned it ${s.bans}×">
+      ${img(c)}<span><b>Ban ${esc(nameOf(c))}</b><small>${s.wins}–${s.picks - s.wins} with it · n=${s.picks}</small></span></button>`).join('')}</div>`;
+  };
+
   // Saved-series list: one button per archived series (click = reopen it),
   // with a mini blue-vs-red pick strip for each game that was drafted.
   // `i` is the index into `history`, used by data-load / data-del.
@@ -139,11 +190,13 @@ function render() {
 
   <div class="stage ${intro ? 'intro' : ''}">
     <section class="team">${cards('blue')}
-      <!-- left gap under blue picks: champions burned by Fearless for this game -->
+      <!-- champions burned by Fearless for this game. Wide screens: pulled out into the empty
+           margin left of the board (see .fearless in style.css); otherwise under the blue picks -->
       <div class="panel side fearless">
         <h3 class="display">Fearless locked <small>${locked.size} · ${champs.size - gone.size} available</small></h3>
         ${fearless || `<p class="empty">${series.current ? 'No picks in earlier games.' : 'Champions picked in earlier games of the series show up here, locked for both teams.'}</p>`}
       </div>
+      ${pools('blue')}
     </section>
     <section class="picker">
       <div class="toolbar">
@@ -153,9 +206,11 @@ function render() {
       <div class="grid">${[...champs].map(([k, c]) => `<button class="champ ${locked.has(k) ? 'locked' : ''} ${k === selected ? 'selected' : ''}"
         data-champ="${k}" data-tags="${c.tags.join(' ')}" ${gone.has(k) ? 'disabled' : ''}>
         <img src="${c.img}" loading="lazy" alt=""><span>${esc(c.name)}</span></button>`).join('')}</div>
+      ${recs()}
       <button class="lockin display ${step?.kind ?? ''}" data-act="lock" ${selected && step ? '' : 'disabled'}>${step?.kind === 'ban' ? 'Ban' : 'Lock In'}</button>
     </section>
     <section class="team">${cards('red')}
+      ${pools('red')}
       <!-- right gap under red picks: archived series + reset everything -->
       <div class="panel side history">
         <h3 class="display">Saved series <small>${history.length}</small></h3>
@@ -269,6 +324,13 @@ app.addEventListener('click', e => {
   }
   render();
 });
+
+// The role a team plays champion c in most (index into ROLES), -1 if unknown.
+function teamRole(t: TeamStats, c: string) {
+  let best = -1, most = 0;
+  t.pools?.forEach((p, r) => { if ((p[c]?.[0] ?? 0) > most) { most = p[c][0]; best = r; } });
+  return best;
+}
 
 // keep a series only if something was drafted in it; newest first
 function archive() {

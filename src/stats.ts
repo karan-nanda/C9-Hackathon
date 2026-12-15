@@ -5,6 +5,9 @@ export type TeamStats = {
   champs: Record<string, ChampStat>;
   league?: string;
   roster?: string[]; // current lineup: top, jungle, mid, bot, support
+  // Champions this team played in each role (index = ROLES): pools[r][champ] = [games, wins].
+  // Paired with roster[r] it gives each player's comfort pool.
+  pools?: Record<string, [number, number]>[];
 };
 export type Stats = {
   source: 'grid' | 'sample';

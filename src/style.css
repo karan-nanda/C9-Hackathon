@@ -48,7 +48,7 @@ button:disabled { opacity: .4; }
 #clock.low { color: #ff4655; animation: blink .5s infinite alternate; }
 
 /* ── stage: teams + picker ── */
-.stage { display: grid; grid-template-columns: 290px 1fr 290px; gap: 22px; margin-top: 12px; }
+.stage { position: relative; display: grid; grid-template-columns: 290px 1fr 290px; gap: 22px; margin-top: 12px; }
 .team { display: flex; flex-direction: column; gap: 6px; }
 .team h2 { margin: 0 0 2px; font: 700 15px Cinzel, Georgia, serif; letter-spacing: .06em; text-transform: uppercase; color: var(--gold2); padding-bottom: 4px; border-bottom: 2px solid var(--blue); }
 .team:nth-child(3) h2 { text-align: right; border-color: var(--red); }
@@ -86,7 +86,7 @@ button:disabled { opacity: .4; }
 .intro .team:first-child .card { animation: slidein .45s both; animation-delay: calc(var(--n) * 70ms); }
 .intro .team:last-child .card { animation: slidein-r .45s both; animation-delay: calc(var(--n) * 70ms); }
 
-.picker { position: relative; padding: 12px 22px 74px; }
+.picker { align-self: start; /* don't stretch to the taller side columns */ position: relative; padding: 12px 22px 74px; }
 .picker::before {
   content: ''; position: absolute; inset: -8px -14px 30px; border-radius: 50% / 22%; pointer-events: none;
   border: 2px solid rgba(200, 170, 110, .22); border-top-color: rgba(200, 170, 110, .45);
@@ -149,6 +149,38 @@ button:disabled { opacity: .4; }
 .frow span:hover img { filter: none; }
 .frow em { color: var(--dim); font-size: 11px; }
 
+/* Champion pools: one row per player, a "picks left" meter, then their comfort champions */
+.pools ul { list-style: none; margin: 0; padding: 0; }
+.pools li + li { margin-top: 7px; }
+.pools .who { display: flex; align-items: baseline; gap: 6px; }
+.pools .who small { width: 46px; color: var(--dim); font-size: 10px; text-transform: uppercase; letter-spacing: .06em; }
+.pools .who b { flex: 1; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pools .who span { color: var(--dim); font-size: 11px; font-variant-numeric: tabular-nums; }
+.meter { height: 3px; margin: 3px 0 4px; background: #1e282d; }
+.meter i { display: block; height: 100%; transition: width .4s; }
+.meter.hi i { background: var(--teal); }
+.meter.mid i { background: var(--gold); }
+.meter.lo i { background: var(--red); }
+.pools .icons { display: flex; gap: 3px; }
+.pools .icons span { position: relative; cursor: pointer; }
+.pools .icons img { width: 30px; height: 30px; display: block; border: 1px solid var(--goldDim); }
+.pools .icons .out img { opacity: .35; }
+.pools .icons .burned img { filter: grayscale(1) brightness(.5); border-color: var(--red); }
+.pools .icons .burned::after { /* strike-through, like a ban slot */
+  content: ''; position: absolute; left: -15%; top: 50%; width: 130%; height: 2px;
+  background: var(--red); transform: rotate(-45deg); box-shadow: 0 0 3px var(--red);
+}
+.pools .icons em { color: var(--dim); font-size: 11px; }
+
+/* Ban recommendation chips, above the Ban button */
+.recs { position: relative; display: flex; align-items: center; justify-content: center; gap: 6px; flex-wrap: wrap; margin-top: 8px; animation: fadein .3s; }
+.recs > small { color: var(--dim); font-size: 10px; text-transform: uppercase; letter-spacing: .08em; }
+.rec { display: flex; align-items: center; gap: 6px; padding: 3px 10px 3px 3px; border-radius: 18px; border-color: var(--red); background: rgba(74, 20, 32, .7); text-align: left; }
+.rec img { width: 28px; height: 28px; border-radius: 50%; display: block; }
+.rec span { display: flex; flex-direction: column; line-height: 1.2; }
+.rec small { color: var(--dim); font-size: 10px; }
+.rec.on, .rec:not(:disabled):hover { border-color: #ff4655; box-shadow: 0 0 10px rgba(255, 70, 85, .45); }
+
 /* Saved-series panel: scrollable list of entries, each with a delete (×) button */
 .history ul { list-style: none; margin: 0 0 8px; padding: 0; max-height: 40vh; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--goldDim) transparent; }
 .history li { display: flex; gap: 4px; margin-bottom: 4px; }
@@ -205,6 +237,14 @@ button:disabled { opacity: .4; }
 @keyframes slidein { from { transform: translateX(-40px); opacity: 0; } }
 @keyframes slidein-r { from { transform: translateX(40px); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+
+/* Wide screens: the Fearless panel leaves the blue column and sits in the empty page margin
+   to its left, so it doesn't crowd the comfort-pick panels. #app content is 1468px wide
+   (1500 - padding), so the margin is (100vw - 1468px) / 2; 40px covers gap + scrollbar. */
+@media (min-width: 1930px) {
+  .fearless { position: absolute; top: 0; right: calc(100% + 24px); margin-top: 0;
+    width: min(300px, calc((100vw - 1468px) / 2 - 40px)); max-height: calc(100vh - 140px); }
+}
 
 @media (max-width: 1150px) {
   .stage { grid-template-columns: 210px 1fr 210px; }
