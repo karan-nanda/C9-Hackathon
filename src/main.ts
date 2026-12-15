@@ -5,11 +5,16 @@ import { type Stats, key, priority } from './stats.ts';
 type Champ = { name: string; img: string; splash: string; tags: string[] };
 const DD = 'https://ddragon.leagueoflegends.com';
 const SAVE = 'fearless-series-v1';
+const HIST = 'fearless-history-v1'; // localStorage key for finished/archived series
 const TURN = 30; // seconds, visual only: nothing auto-locks
 const TAGS = ['Fighter', 'Tank', 'Mage', 'Assassin', 'Marksman', 'Support'];
 const app = document.querySelector<HTMLDivElement>('#app')!;
 
 let series: Series = JSON.parse(localStorage.getItem(SAVE) ?? 'null') ?? newSeries(3, ['Cloud9', 'Opponent']);
+// A series archived by "New series" (or swapped out by opening another one).
+// `at` is when it was archived (ms since epoch), shown in the history list.
+type Saved = { at: number; series: Series };
+let history: Saved[] = JSON.parse(localStorage.getItem(HIST) ?? '[]');
 let champs = new Map<string, Champ>();
 let stats: Stats;
 let search = '';
@@ -43,6 +48,7 @@ async function load() {
 
 function render() {
   localStorage.setItem(SAVE, JSON.stringify(series));
+  localStorage.setItem(HIST, JSON.stringify(history)); // persist history on every render, like the series
   const g = series.games[series.current];
   const at = g.actions.length;
   const step = ORDER[at];
@@ -74,6 +80,25 @@ function render() {
     return `<div class="panel prio"><h3 class="display">${esc(team)}${t ? ` <small>${t.games} games</small>` : ' <em>no team data · meta</em>'}</h3><ol>${rows}</ol></div>`;
   };
 
+  // champions each earlier game used up, grouped by game
+  const fearless = series.games.slice(0, series.current).map((gm, i) => {
+    const row = (side: Side) => `<div class="frow ${side}"><small>${esc(teamOn(series, gm, side))}</small>
+      <div>${picks(gm, side).map(c => `<span title="${esc(nameOf(c))}">${img(c)}</span>`).join('') || '<em>no picks</em>'}</div></div>`;
+    return `<div class="fgame"><h4>Game ${i + 1}</h4>${row('blue')}${row('red')}</div>`;
+  }).join('');
+
+  // Saved-series list: one button per archived series (click = reopen it),
+  // with a mini blue-vs-red pick strip for each game that was drafted.
+  // `i` is the index into `history`, used by data-load / data-del.
+  const hist = history.map((h, i) => {
+    const done = h.series.games.filter(gm => gm.actions.length);
+    return `<li><button class="hentry" data-load="${i}" title="Open this series (the current one is saved)">
+      <b>${esc(h.series.teams[0])} vs ${esc(h.series.teams[1])}</b>
+      <small>Bo${h.series.bestOf} · ${done.length} game${done.length === 1 ? '' : 's'} drafted · ${new Date(h.at).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}</small>
+      ${done.map(gm => `<div class="hgame">${picks(gm, 'blue').map(img).join('')}<i>vs</i>${picks(gm, 'red').map(img).join('')}</div>`).join('')}
+    </button><button class="hdel" data-del="${i}" aria-label="Delete this series" title="Delete">×</button></li>`;
+  }).join('');
+
   const scroll = app.querySelector('.grid')?.scrollTop ?? 0;
   const elapsed = (Date.now() - turnStart) / 1000;
 
@@ -90,7 +115,13 @@ function render() {
   </div>
 
   <div class="stage ${intro ? 'intro' : ''}">
-    <section class="team">${cards('blue')}</section>
+    <section class="team">${cards('blue')}
+      <!-- left gap under blue picks: champions burned by Fearless for this game -->
+      <div class="panel side fearless">
+        <h3 class="display">Fearless locked <small>${locked.size}</small></h3>
+        ${fearless || `<p class="empty">${series.current ? 'No picks in earlier games.' : 'Champions picked in earlier games of the series show up here, locked for both teams.'}</p>`}
+      </div>
+    </section>
     <section class="picker">
       <div class="toolbar">
         ${TAGS.map(t => `<button class="tag ${t === tag ? 'on' : ''}" data-tag="${t}">${t}</button>`).join('')}
@@ -101,7 +132,14 @@ function render() {
         <img src="${c.img}" loading="lazy" alt=""><span>${esc(c.name)}</span></button>`).join('')}</div>
       <button class="lockin display ${step?.kind ?? ''}" data-act="lock" ${selected && step ? '' : 'disabled'}>${step?.kind === 'ban' ? 'Ban' : 'Lock In'}</button>
     </section>
-    <section class="team">${cards('red')}</section>
+    <section class="team">${cards('red')}
+      <!-- right gap under red picks: archived series + reset everything -->
+      <div class="panel side history">
+        <h3 class="display">Saved series <small>${history.length}</small></h3>
+        ${hist ? `<ul>${hist}</ul>` : '<p class="empty">Each series is saved here when you start a new one.</p>'}
+        <button class="danger" data-act="wipe">Delete all series</button>
+      </div>
+    </section>
   </div>
 
   <div class="bar">
@@ -118,7 +156,6 @@ function render() {
     <span class="badge ${stats.source}">${stats.source === 'grid' ? `GRID · ${stats.games} games` : 'Sample data'}</span>
     <datalist id="teams">${Object.keys(stats.teams).map(t => `<option value="${esc(t)}">`).join('')}</datalist>
   </div>
-  <p class="locked">Fearless locked (${locked.size}) ${[...locked].map(img).join('') || '· none yet'}</p>
 
   <div class="coach">
     ${prio(series.teams[0])}${prio(series.teams[1])}
@@ -163,7 +200,7 @@ function showMatchup(k: string) {
 }
 
 app.addEventListener('click', e => {
-  const el = (e.target as HTMLElement).closest<HTMLElement>('[data-champ],[data-act],[data-game],[data-tag]');
+  const el = (e.target as HTMLElement).closest<HTMLElement>('[data-champ],[data-act],[data-game],[data-tag],[data-load],[data-del]');
   if (!el || (el as HTMLButtonElement).disabled) return;
   const g = series.games[series.current];
   const d = el.dataset;
@@ -175,12 +212,37 @@ app.addEventListener('click', e => {
   else if (d.act === 'undo') { g.actions.pop(); selected = null; turnStart = Date.now(); }
   else if (d.act === 'swap') g.blue = (1 - g.blue) as 0 | 1;
   else if (d.act === 'reset') {
-    if (!confirm('Clear all games and start a new series?')) return;
+    if (!confirm('Save this series and start a new one?')) return;
+    archive();
     series = newSeries(series.bestOf, series.teams);
-    shownGame = -1;
+    selected = null; shownGame = -1; turnStart = Date.now();
+  }
+  else if (d.load) {
+    // swap: the current series goes into history, the chosen one becomes current
+    const [h] = history.splice(+d.load, 1);
+    archive();
+    series = h.series;
+    selected = null; shownGame = -1; turnStart = Date.now();
+  }
+  // remove one saved series (the current series is untouched)
+  else if (d.del) {
+    if (!confirm('Delete this saved series?')) return;
+    history.splice(+d.del, 1);
+  }
+  // full reset: drop every saved series and the current one
+  else if (d.act === 'wipe') {
+    if (!confirm('Delete ALL saved series and the current one, and start over?')) return;
+    history = [];
+    series = newSeries(series.bestOf, series.teams);
+    selected = null; shownGame = -1; turnStart = Date.now();
   }
   render();
 });
+
+// keep a series only if something was drafted in it; newest first
+function archive() {
+  if (series.games.some(g => g.actions.length)) history.unshift({ at: Date.now(), series });
+}
 
 app.addEventListener('dblclick', e => {
   const k = (e.target as HTMLElement).closest<HTMLElement>('.grid [data-champ]')?.dataset.champ;

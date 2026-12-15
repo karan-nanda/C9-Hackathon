@@ -126,8 +126,37 @@ button:disabled { opacity: .4; }
 .badge { font-size: 11px; padding: 3px 9px; border-radius: 10px; }
 .badge.sample { background: #5a3e00; color: #ffd98a; }
 .badge.grid { background: #0f3d22; color: #7ee2a8; }
-.locked { margin: 8px 0; color: var(--dim); display: flex; align-items: center; gap: 3px; flex-wrap: wrap; font-size: 12px; }
-.locked img { width: 24px; height: 24px; filter: grayscale(1); }
+
+/* ── side panels under the team cards ── */
+.panel.side { margin-top: 10px; animation: fadein .4s; }
+.panel.side h3 small { color: var(--dim); font: 400 11px system-ui, sans-serif; letter-spacing: 0; }
+.panel.side .empty { margin: 0; color: var(--dim); font-size: 12px; }
+/* Fearless panel: per-game blocks, blue/red rows marked by a colored left edge,
+   icons greyed out (locked) and restored on hover */
+.fearless { max-height: 46vh; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--goldDim) transparent; }
+.fgame + .fgame { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+.fgame h4 { margin: 0 0 4px; font-size: 11px; color: var(--gold); text-transform: uppercase; letter-spacing: .08em; }
+.frow { display: flex; flex-direction: column; padding: 2px 0 2px 6px; border-left: 2px solid var(--blue); }
+.frow.red { border-left-color: var(--red); margin-top: 3px; }
+.frow small { color: var(--dim); font-size: 10px; }
+.frow div { display: flex; gap: 3px; flex-wrap: wrap; }
+.frow img { width: 34px; height: 34px; border: 1px solid var(--red); filter: grayscale(.85) brightness(.8); display: block; }
+.frow span:hover img { filter: none; }
+.frow em { color: var(--dim); font-size: 11px; }
+
+/* Saved-series panel: scrollable list of entries, each with a delete (×) button */
+.history ul { list-style: none; margin: 0 0 8px; padding: 0; max-height: 40vh; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--goldDim) transparent; }
+.history li { display: flex; gap: 4px; margin-bottom: 4px; }
+.hentry { flex: 1; text-align: left; display: flex; flex-direction: column; gap: 2px; background: rgba(30, 35, 40, .6); border-color: var(--line); }
+.hentry small { color: var(--dim); font-size: 10px; }
+.hgame { display: flex; align-items: center; gap: 2px; }
+.hgame img { width: 18px; height: 18px; }
+.hgame i { color: var(--dim); font-size: 10px; margin: 0 4px; }
+.hdel { align-self: flex-start; padding: 2px 8px; background: none; border-color: var(--line); color: var(--dim); }
+.hdel:hover { color: #ff4655; }
+/* "Delete all series" */
+.danger { width: 100%; border-color: var(--red); color: #f0a0a0; background: #2a0d14; }
+.danger:not(:disabled):hover { border-color: #ff4655; color: #fff; }
 
 .coach { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
 .panel { background: var(--panel); border: 1px solid var(--line); border-top: 2px solid var(--goldDim); padding: 10px; }
