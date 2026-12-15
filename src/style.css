@@ -173,11 +173,18 @@ button:disabled { opacity: .4; }
 .pools .icons em { color: var(--dim); font-size: 11px; }
 
 /* Ban recommendation chips, above the Ban button */
-.recs { position: relative; display: flex; align-items: center; justify-content: center; gap: 6px; flex-wrap: wrap; margin-top: 8px; animation: fadein .3s; }
-.recs > small { color: var(--dim); font-size: 10px; text-transform: uppercase; letter-spacing: .08em; }
-.rec { display: flex; align-items: center; gap: 6px; padding: 3px 10px 3px 3px; border-radius: 18px; border-color: var(--red); background: rgba(74, 20, 32, .7); text-align: left; }
-.rec img { width: 28px; height: 28px; border-radius: 50%; display: block; }
-.rec span { display: flex; flex-direction: column; line-height: 1.2; }
+.suggest { position: relative; display: flex; flex-direction: column; gap: 6px; max-width: 620px; margin: 10px auto 0; }
+.recs { display: grid; grid-template-columns: 118px repeat(3, minmax(0, 1fr)); gap: 6px; align-items: center; animation: fadein .3s; }
+.lbl { text-align: right; line-height: 1.2; padding-right: 4px; border-right: 2px solid var(--red); min-width: 0; }
+.lbl b { display: block; font-size: 10px; text-transform: uppercase; letter-spacing: .1em; color: var(--gold2); }
+.lbl small { display: block; color: var(--dim); font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.predict .lbl { border-color: var(--teal); }
+.combo .lbl { border-color: #3fb950; }
+.rec { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 3px 8px 3px 3px; border-radius: 18px; border-color: var(--red); background: rgba(74, 20, 32, .7); text-align: left; }
+.rec img { width: 26px; height: 26px; border-radius: 50%; display: block; flex: none; }
+.rec span { display: flex; flex-direction: column; line-height: 1.2; min-width: 0; }
+.rec b, .rec small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rec b { font-size: 12px; }
 .rec small { color: var(--dim); font-size: 10px; }
 /* likely-next row: teal instead of ban red */
 .predict .rec { border-color: var(--teal); background: rgba(10, 60, 70, .55); }

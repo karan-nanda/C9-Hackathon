@@ -147,6 +147,13 @@ function render() {
   // their own record. Win rate is pulled toward 50% (+2 wins, +2 losses) so a 3-0 doesn't
   // outrank a 12-6, then weighted by sqrt(games). Champions for a role the enemy has
   // already filled this game are skipped: banning them would be wasted.
+  // Suggestion rows: a label column, then up to 3 equal-width chips. Chips carry a short stat;
+  // the full explanation is in the tooltip.
+  const chip = (c: string, cls: string, stat: string, tip: string) => `<button class="rec ${cls} ${c === selected ? 'on' : ''}" data-champ="${c}" title="${tip}">
+    ${img(c)}<span><b>${esc(nameOf(c))}</b><small>${stat}</small></span></button>`;
+  const row = (cls: string, label: string, sub: string, chips: string[]) => chips.length
+    ? `<div class="recs ${cls}"><div class="lbl"><b>${label}</b><small>${sub}</small></div>${chips.slice(0, 3).join('')}</div>` : '';
+
   const recs = () => {
     if (step?.kind !== 'ban') return '';
     const enemy: Side = step.side === 'blue' ? 'red' : 'blue';
@@ -168,14 +175,11 @@ function render() {
     const sq = squeeze && !list.some(x => x.c === squeeze.left[0][0]) ? (() => {
       const [c, [n, w]] = squeeze.left[0];
       const who = esc(t.roster?.[squeeze.r] ?? ROLES[squeeze.r]);
-      return `<button class="rec squeeze ${c === selected ? 'on' : ''}" data-champ="${c}"
-        title="${who} has ${squeeze.left.length} comfort pick${squeeze.left.length === 1 ? '' : 's'} left in the series; ${esc(nameOf(c))} is their most played (${n} games, ${pct(w, n)} WR)">
-        ${img(c)}<span><b>Squeeze ${who}</b><small>ban ${esc(nameOf(c))} → ${squeeze.left.length - 1} left</small></span></button>`;
+      return chip(c, 'squeeze', `squeeze ${who}: ${squeeze.left.length - 1} left`,
+        `Fearless squeeze: ${who} has ${squeeze.left.length} comfort pick${squeeze.left.length === 1 ? '' : 's'} left in the series; ${esc(nameOf(c))} is their most played (${n} games, ${pct(w, n)} WR)`);
     })() : '';
-    if (!list.length && !sq) return '';
-    return `<div class="recs"><small>Ban vs ${esc(team)}</small>${sq}${list.map(({ c, s }) => `<button class="rec ${c === selected ? 'on' : ''}" data-champ="${c}"
-      title="${esc(team)} picked ${esc(nameOf(c))} in ${s.picks} of ${t.games} games and won ${s.wins}; banned it ${s.bans}×">
-      ${img(c)}<span><b>Ban ${esc(nameOf(c))}</b><small>they won ${s.wins} of ${s.picks} games with it</small></span></button>`).join('')}</div>`;
+    return row('banrec', 'Ban their best', `vs ${esc(team)}`, [sq, ...list.map(({ c, s }) => chip(c, '', `won ${s.wins} of ${s.picks}`,
+      `${esc(team)} picked ${esc(nameOf(c))} in ${s.picks} of ${t.games} games and won ${s.wins}; banned it ${s.bans}×`))].filter(Boolean));
   };
 
   // Likely next action for the team on the clock, from its habits in this phase on this side.
@@ -191,9 +195,8 @@ function render() {
     if (!list.length) return '';
     const did = step.kind === 'ban' ? 'banned' : 'picked';
     const games = t.sideGames?.[side] ?? 0;
-    return `<div class="recs predict"><small>${esc(team)} usually ${step.kind}s</small>${list.map(p => `<button class="rec ${p.champ === selected ? 'on' : ''}" data-champ="${p.champ}"
-      title="In ${games} games on ${step.side} side, ${esc(team)} ${did} ${esc(nameOf(p.champ))} in their ${PHASES[phaseOf(at + 1)]} ${p.n} times">
-      ${img(p.champ)}<span><b>${esc(nameOf(p.champ))}</b><small>${did} in ${p.n} of ${games} ${step.side}-side games</small></span></button>`).join('')}</div>`;
+    return row('predict', `Likely ${step.kind}`, `${esc(team)} · ${step.side} side`, list.map(p => chip(p.champ, '', `${p.n} of ${games} games`,
+      `In ${games} games on ${step.side} side, ${esc(team)} ${did} ${esc(nameOf(p.champ))} in their ${PHASES[phaseOf(at + 1)]} ${p.n} times`)));
   };
 
   // Pick steps: champions that have won most alongside this team's picks so far.
@@ -206,9 +209,8 @@ function render() {
     const list = synergyPicks(stats, allies, c => gone.has(c) || !champs.has(c) || filled.has(roleOf(c)));
     if (!list.length) return '';
     const withWho = allies.length === 1 ? esc(nameOf(allies[0])) : 'your picks';
-    return `<div class="recs combo"><small>Pairs well with ${withWho}</small>${list.map(r => `<button class="rec combo ${r.champ === selected ? 'on' : ''}" data-champ="${r.champ}"
-      title="${esc(nameOf(r.champ))} has won ${r.w} of ${r.n} games alongside ${withWho}">
-      ${img(r.champ)}<span><b>Pick ${esc(nameOf(r.champ))}</b><small>${r.w}–${r.n - r.w} together</small></span></button>`).join('')}</div>`;
+    return row('combo', 'Pairs well', `with ${withWho}`, list.map(r => chip(r.champ, 'combo', `won ${r.w} of ${r.n} together`,
+      `${esc(nameOf(r.champ))} has won ${r.w} of ${r.n} games alongside ${withWho}`)));
   };
 
   // Saved-series list: one button per archived series (click = reopen it),
@@ -256,7 +258,7 @@ function render() {
       <div class="grid">${[...champs].map(([k, c]) => `<button class="champ ${locked.has(k) ? 'locked' : ''} ${k === selected ? 'selected' : ''}"
         data-champ="${k}" data-tags="${c.tags.join(' ')}" ${gone.has(k) ? 'disabled' : ''}>
         <img src="${c.img}" loading="lazy" alt=""><span>${esc(c.name)}</span></button>`).join('')}</div>
-      ${predict()}${recs()}${combos()}
+      <div class="suggest">${predict()}${recs()}${combos()}</div>
       <button class="lockin display ${step?.kind ?? ''}" data-act="lock" ${selected && step ? '' : 'disabled'}>${step?.kind === 'ban' ? 'Ban' : 'Lock In'}</button>
     </section>
     <section class="team">${cards('red')}
