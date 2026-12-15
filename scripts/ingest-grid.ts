@@ -1,26 +1,51 @@
-// Aggregates GRID series-state JSON files into public/stats.json.
-// Usage: npm run ingest -- <dir-of-series-state-json> [out=public/stats.json]
-// Accepts raw seriesState objects or GraphQL responses ({ data: { seriesState } }).
-import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
+// Builds public/grid-stats.json from the hackathon GRID data repo (lol/*.jsonl.zst: LCS, LEC,
+// LTA, LCK 2025) plus LPL and later LCK from Leaguepedia (see leaguepedia.ts).
+// Usage: npm run ingest -- [--since=2026-01-01] [--data=../stl-hackathon-2026-grid-starter] [--refresh]
+// The output is derived from licensed GRID data: it is gitignored and must never be committed.
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { decompress } from 'fzstd';
 import { type Stats, type TeamStats, blank, key } from '../src/stats.ts';
+import { fetchLeaguepedia, fetchRosters } from './leaguepedia.ts';
+
+// Team renames and GRID/Leaguepedia spelling differences -> one name (keys are key()-normalized).
+const ALIAS: Record<string, string> = {
+  brion: 'HANJIN BRION', oksavingsbankbrion: 'HANJIN BRION', hanjinbrion: 'HANJIN BRION',
+  drx: 'Kiwoom DRX', kiwoomdrx: 'Kiwoom DRX', gengesports: 'Gen.G', nongshimredforce: 'Nongshim RedForce',
+  dnfreecs: 'DN SOOPers', dnsoopers: 'DN SOOPers', bnkfearx: 'BNK FEARX', dpluskia: 'Dplus Kia',
+};
+export const teamName = (n: string) => ALIAS[key(n)] ?? n;
 
 const EARLY = 12; // sequence 1-12 = first ban phase + first pick phase
 
-export function aggregate(seriesStates: any[]): Stats {
-  const out: Stats = { source: 'grid', generatedAt: new Date().toISOString(), games: 0, global: { games: 0, champs: {} }, teams: {}, matchups: {} };
-  const team = (name: string) => (out.teams[name] ??= { games: 0, champs: {} });
+export function aggregate(seriesStates: any[], since = ''): Stats {
+  const out: Stats = { source: 'grid', generatedAt: new Date().toISOString(), games: 0, global: { games: 0, champs: {} }, teams: {}, matchups: {}, roles: {}, lanes: {} };
+  const byId: Record<string, TeamStats> = {};
+  const names: Record<string, string> = {}; // team id -> latest name (input is chronological)
+  const recent: Record<string, [string, string[]][]> = {}; // team id -> [date, lineup] per game
   const champ = (t: TeamStats, c: string) => (t.champs[c] ??= blank());
 
   for (const ss of seriesStates) for (const g of ss.games ?? []) {
     const sides = g.teams ?? [];
-    if (sides.length !== 2 || g.finished === false) continue;
+    if (sides.length !== 2 || g.finished === false || !sides.some((t: any) => t.won)) continue;
+    if (since && (g.startedAt ?? '') < since) continue;
     out.games++;
     out.global.games++;
+    if (g.startedAt) {
+      out.from = !out.from || g.startedAt < out.from ? g.startedAt : out.from;
+      out.to = !out.to || g.startedAt > out.to ? g.startedAt : out.to;
+    }
     const picked: Record<string, string[]> = {};
-    for (const t of sides) { team(t.name).games++; picked[t.id] = []; }
+    for (const t of sides) {
+      const ts = (byId[t.id] ??= { games: 0, champs: {} });
+      ts.games++;
+      if (ss.league) ts.league = ss.league;
+      if (t.lanePlayers?.length === 5) (recent[t.id] ??= []).push([g.startedAt ?? '', t.lanePlayers.map((p: string) => p.trim())]);
+      names[t.id] = teamName(t.name);
+      picked[t.id] = [];
+    }
 
-    // Fall back to final rosters when a file has no draftActions (no bans/order then).
+    // Fall back to final rosters when a game has no draftActions (no bans/order then).
     const actions = g.draftActions?.length ? g.draftActions : sides.flatMap((t: any) =>
       (t.players ?? []).map((p: any) => ({ type: 'pick', drafter: { id: t.id }, draftable: { name: p.character?.name }, sequenceNumber: 99 })));
 
@@ -28,7 +53,7 @@ export function aggregate(seriesStates: any[]): Stats {
       const c = key(a.draftable?.name ?? '');
       const t = sides.find((x: any) => x.id === a.drafter?.id);
       if (!c || !t) continue;
-      for (const s of [champ(out.global, c), champ(team(t.name), c)]) {
+      for (const s of [champ(out.global, c), champ(byId[t.id], c)]) {
         if (a.type === 'ban') s.bans++;
         else { s.picks++; if (t.won) s.wins++; }
         if (Number(a.sequenceNumber) <= EARLY) s.early++;
@@ -37,23 +62,133 @@ export function aggregate(seriesStates: any[]): Stats {
     }
 
     const [x, y] = sides;
-    for (const [me, them] of [[x, y], [y, x]]) for (const a of picked[me.id]) for (const b of picked[them.id]) {
-      const m = ((out.matchups[a] ??= {})[b] ??= [0, 0]);
-      m[0]++;
-      if (me.won) m[1]++;
+    for (const [me, them] of [[x, y], [y, x]]) {
+      for (const a of picked[me.id]) for (const b of picked[them.id]) {
+        const m = ((out.matchups[a] ??= {})[b] ??= [0, 0]);
+        m[0]++;
+        if (me.won) m[1]++;
+      }
+      // laneOrder = champions as [top, jungle, mid, bot, support], inferred by laneOrder() below;
+      // the same index on each team is the lane opponent.
+      const mine = (me.laneOrder ?? []).map(key);
+      const theirs = (them.laneOrder ?? []).map(key);
+      if (mine.length !== 5 || theirs.length !== 5) continue;
+      mine.forEach((a: string, r: number) => {
+        if (!a) return;
+        (out.roles![a] ??= [0, 0, 0, 0, 0])[r]++;
+        if (!theirs[r]) return;
+        const m = ((out.lanes![a] ??= {})[theirs[r]] ??= [0, 0]);
+        m[0]++;
+        if (me.won) m[1]++;
+      });
     }
+  }
+  // Ids that end up with the same name (renames, or GRID vs Leaguepedia) are merged.
+  const lineups: Record<string, [string, string[]][]> = {};
+  for (const [id, t] of Object.entries(byId)) {
+    lineups[names[id]] = [...(lineups[names[id]] ?? []), ...(recent[id] ?? [])];
+    const prev = out.teams[names[id]];
+    if (!prev) { out.teams[names[id]] = t; continue; }
+    prev.games += t.games;
+    for (const [c, s] of Object.entries(t.champs)) {
+      const p = champ(prev, c);
+      p.picks += s.picks; p.wins += s.wins; p.bans += s.bans; p.early += s.early;
+    }
+  }
+  // Lineup = per role, the player with most games in the team's last 10 (robust to a one-off
+  // sub or a mislabeled client account in a single game).
+  for (const [name, games] of Object.entries(lineups)) {
+    if (!games.length) continue;
+    const last = games.sort((a, b) => a[0].localeCompare(b[0])).slice(-10);
+    out.teams[name].roster = [0, 1, 2, 3, 4].map(r => {
+      const n: Record<string, number> = {};
+      for (const [, l] of last) n[l[r]] = (n[l[r]] ?? 0) + 1;
+      return Object.entries(n).sort((a, b) => b[1] - a[1])[0][0];
+    });
   }
   return out;
 }
 
-const [dir, outFile = 'public/stats.json'] = process.argv.slice(2);
-if (dir) {
-  const files = readdirSync(dir).filter(f => f.endsWith('.json'));
-  const states = files.map(f => {
-    const j = JSON.parse(readFileSync(join(dir, f), 'utf8'));
-    return j.data?.seriesState ?? j.seriesState ?? j;
-  });
-  const stats = aggregate(states);
-  writeFileSync(outFile, JSON.stringify(stats));
-  console.log(`${files.length} series, ${stats.games} games, ${Object.keys(stats.teams).length} teams -> ${outFile}`);
+type Pos = { x: number; y: number };
+
+// GRID has no role field and roster order is arbitrary, so infer roles for one team's players:
+// jungle = most neutral-monster kills, support = fewest minion kills of the rest, then
+// top/mid/bot by early-game position: top lane runs along the high-y side of the map
+// diagonal, bot lane along the low-y side, mid along the diagonal.
+export function laneOrder(players: any[], early: Record<string, Pos[]>): any[] | undefined {
+  if (players.length !== 5) return;
+  const kills = (p: any, unit: string) => p.unitKills?.find((u: any) => u.unitName === unit)?.count ?? 0;
+  const rest = [...players];
+  const take = (f: (p: any) => number) => rest.splice(rest.indexOf(rest.reduce((a, b) => (f(b) > f(a) ? b : a))), 1)[0];
+  const jungle = take(p => kills(p, 'neutralMinion'));
+  const support = take(p => -kills(p, 'minion'));
+  const side = (p: any) => { const ps = early[p.id] ?? []; return ps.reduce((s, q) => s + q.y - q.x, 0) / ps.length; };
+  if (rest.some(p => Number.isNaN(side(p)))) return;
+  const [top, mid, bot] = rest.sort((a, b) => side(b) - side(a));
+  return [top, jungle, mid, bot, support];
+}
+
+// Final seriesState plus each team's inferred laneOrder.
+function readSeries(file: string) {
+  const lines = new TextDecoder().decode(decompress(readFileSync(file))).split('\n');
+
+  // Positions at each player's first 5 level-ups (levels 2-6: laning phase), per game number.
+  const early: Record<string, Pos[]>[] = [];
+  let gameNo = 0;
+  for (const l of lines) {
+    if (!l.includes('started-game') && !l.includes('player-completed-increaseLevel')) continue;
+    for (const e of JSON.parse(l).events) {
+      if (e.type === 'series-started-game') early[++gameNo] = {};
+      else if (e.type === 'series-!started-game') gameNo--; // rolled-back start
+      else if (e.type === 'player-completed-increaseLevel' && early[gameNo]) {
+        const pos = e.actor?.state?.game?.position ?? e.actor?.state?.position;
+        const ps = (early[gameNo][e.actor.id] ??= []);
+        if (pos && ps.length < 5) ps.push(pos);
+      }
+    }
+  }
+
+  // Last full state with games; scanning from the end skips the empty second session in the
+  // one two-session file. Only the few lines carrying a full state get parsed.
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (!/"includesFullState":\s*true/.test(lines[i])) continue;
+    const ss = JSON.parse(lines[i]).events.reverse().find((e: any) => e.includesFullState && e.seriesState?.games?.length)?.seriesState;
+    if (!ss) continue;
+    for (const g of ss.games) for (const t of g.teams ?? []) {
+      const order = laneOrder(t.players ?? [], early[g.sequenceNumber] ?? {});
+      t.laneOrder = order?.map(p => p.character?.name ?? '');
+      t.lanePlayers = order?.map(p => p.name ?? '');
+    }
+    return ss;
+  }
+}
+
+const arg = (name: string) => process.argv.find(a => a.startsWith(`--${name}=`))?.split('=')[1];
+if (process.argv[1]?.endsWith('ingest-grid.ts')) {
+  const dir = arg('data') ?? process.env.STL_DATA_DIR ?? '../stl-hackathon-2026-grid-starter';
+  const since = arg('since') ?? '';
+  const rows = readFileSync(join(dir, 'lol/series.csv'), 'utf8').trim().split('\n').slice(1)
+    .map(l => l.split(','))
+    .sort((a, b) => a[3].localeCompare(b[3])); // scheduled_start: oldest first so latest team names win
+  const states: any[] = [];
+  for (const [i, r] of rows.entries()) {
+    if (since && r[3] < since) continue;
+    const s = readSeries(join(dir, r[5]));
+    if (s) states.push({ ...s, league: r[1].split(' - ')[0] }); // event "LCK - Split 2 2025" -> "LCK"
+    if (i % 50 === 0) console.log(`${i}/${rows.length} ${r[1]}`);
+  }
+  // LCK after GRID's last LCK day comes from Leaguepedia, so no game is counted twice.
+  const lastLck = rows.filter(r => r[1].startsWith('LCK')).map(r => r[3]).sort().at(-1) ?? '';
+  const lp = await fetchLeaguepedia(since, lastLck.slice(0, 10) + 'T23:59:59Z', process.argv.includes('--refresh'));
+  states.push(...lp);
+  // chronological, so each team's latest name wins
+  const start = (s: any) => s.games?.[0]?.startedAt ?? '';
+  states.sort((a, b) => start(a).localeCompare(start(b)));
+  const stats = aggregate(states, since);
+  stats.sources = ['GRID', 'Leaguepedia'];
+  // Leaguepedia knows LPL/LCK lineups directly; it overrides the inferred (and older) GRID LCK ones.
+  for (const [team, roster] of Object.entries(await fetchRosters(process.argv.includes('--refresh'))))
+    if (stats.teams[teamName(team)] && roster.every(Boolean)) stats.teams[teamName(team)].roster = roster;
+  writeFileSync('public/grid-stats.json', JSON.stringify(stats));
+  console.log(`GRID ${states.length - lp.length} series + Leaguepedia ${lp.length} games -> ${stats.games} games, ${Object.keys(stats.teams).length} teams -> public/grid-stats.json`);
 }

@@ -1,6 +1,6 @@
 import './style.css';
 import { ORDER, type Series, type Side, act, fearlessLocked, newGame, newSeries, picks, teamOn, unavailable } from './draft.ts';
-import { type Stats, key, priority } from './stats.ts';
+import { type Stats, assignRoles, key, laneMatchups, mainRole, priority } from './stats.ts';
 
 type Champ = { name: string; img: string; splash: string; tags: string[] };
 const DD = 'https://ddragon.leagueoflegends.com';
@@ -10,7 +10,7 @@ const TURN = 30; // seconds, visual only: nothing auto-locks
 const TAGS = ['Fighter', 'Tank', 'Mage', 'Assassin', 'Marksman', 'Support'];
 const app = document.querySelector<HTMLDivElement>('#app')!;
 
-let series: Series = JSON.parse(localStorage.getItem(SAVE) ?? 'null') ?? newSeries(3, ['Cloud9', 'Opponent']);
+let series: Series = JSON.parse(localStorage.getItem(SAVE) ?? 'null') ?? newSeries(3, ['Cloud9 Kia', 'Team Liquid Alienware']);
 // A series archived by "New series" (or swapped out by opening another one).
 // `at` is when it was archived (ms since epoch), shown in the history list.
 type Saved = { at: number; series: Series };
@@ -20,6 +20,7 @@ let stats: Stats;
 let search = '';
 let tag = '';
 let selected: string | null = null;
+let focus: string | null = null; // last hovered champion, shown in the intel panel
 let fresh = -1; // action index just locked: plays the lock-in animation once
 let shownGame = -1; // replay the slide-in only when the game changes
 let turnStart = Date.now();
@@ -42,7 +43,9 @@ async function load() {
       splash: `${DD}/cdn/img/champion/centered/${c.id}_0.jpg`,
       tags: c.tags,
     }]));
-  stats = await (await fetch('stats.json')).json();
+  // Real GRID stats are local-only (gitignored, data license); fall back to the sample.
+  const real = await fetch('grid-stats.json');
+  stats = await (real.ok && real.headers.get('content-type')?.includes('json') ? real : await fetch('stats.json')).json();
   render();
 }
 
@@ -63,14 +66,24 @@ function render() {
   const bans = (side: Side) => slots(side, 'ban')
     .map(([, i]) => `<div class="ban ${state(i)}">${img(shown(i))}</div>`).join('');
 
-  const cards = (side: Side) => slots(side, 'pick').map(([s, i], n) => {
+  const cards = (side: Side) => {
+    // who plays each pick: fit the picks so far (incl. the previewed one) to roles, then to the lineup
+    const roster = stats.teams[teamOn(series, g, side)]?.roster;
+    const pickSlots = slots(side, 'pick');
+    const filled = pickSlots.map(([, i]) => shown(i)).filter((c): c is string => !!c);
+    const roles = assignRoles(stats, filled); // picks fill slots in order, so filled is a prefix
+    const free = [0, 1, 2, 3, 4].filter(r => !roles.includes(r)); // unpicked players, in role order
+    return `<h2>${esc(teamOn(series, g, side))}${roster ? `<small>${roster.map(esc).join(' · ')}</small>` : ''}</h2>` + pickSlots.map(([s, i], n) => {
     const c = shown(i);
+    const player = roster?.[c ? roles[n] : free[n - filled.length]];
     const splash = i < at && c && champs.get(c) ? `--splash:url('${champs.get(c)!.splash}');` : '';
-    return `<div class="card ${side} ${state(i)}" style="${splash}--n:${n}">
+    return `<div class="card ${side} ${state(i)}" style="${splash}--n:${n}" ${i < at && c ? `data-champ="${c}"` : ''}>
       <div class="portrait">${img(c)}</div>
-      <div class="info"><small>Pick ${s.n}</small><b>${c ? esc(nameOf(c)) : i === at ? 'Picking…' : ''}</b><small>${esc(teamOn(series, g, side))}</small></div>
+      <div class="info">${player ? `<span class="player">${esc(player)}</span>` : `<small>Pick ${s.n}</small>`}
+        <b>${c ? esc(nameOf(c)) : i === at ? 'Picking…' : ''}</b><small>${esc(teamOn(series, g, side))}</small></div>
     </div>`;
   }).join('');
+  };
 
   const prio = (team: string) => {
     const t = stats.teams[team];
@@ -80,10 +93,20 @@ function render() {
     return `<div class="panel prio"><h3 class="display">${esc(team)}${t ? ` <small>${t.games} games</small>` : ' <em>no team data · meta</em>'}</h3><ol>${rows}</ol></div>`;
   };
 
+  const teamSelect = (i: number) => {
+    const opt = (n: string) => `<option ${n === series.teams[i] ? 'selected' : ''}>${esc(n)}</option>`;
+    const byLeague: Record<string, string[]> = {};
+    for (const [n, t] of Object.entries(stats.teams)) (byLeague[t.league ?? 'Other'] ??= []).push(n);
+    return `<select data-team="${i}" aria-label="Team ${i + 1}">
+      ${stats.teams[series.teams[i]] ? '' : opt(series.teams[i])}
+      ${Object.keys(byLeague).sort().map(l => `<optgroup label="${esc(l)}">${byLeague[l].sort((a, b) => a.localeCompare(b)).map(opt).join('')}</optgroup>`).join('')}
+    </select>`;
+  };
+
   // champions each earlier game used up, grouped by game
   const fearless = series.games.slice(0, series.current).map((gm, i) => {
     const row = (side: Side) => `<div class="frow ${side}"><small>${esc(teamOn(series, gm, side))}</small>
-      <div>${picks(gm, side).map(c => `<span title="${esc(nameOf(c))}">${img(c)}</span>`).join('') || '<em>no picks</em>'}</div></div>`;
+      <div>${picks(gm, side).map(c => `<span data-champ="${c}" title="${esc(nameOf(c))}">${img(c)}</span>`).join('') || '<em>no picks</em>'}</div></div>`;
     return `<div class="fgame"><h4>Game ${i + 1}</h4>${row('blue')}${row('red')}</div>`;
   }).join('');
 
@@ -118,7 +141,7 @@ function render() {
     <section class="team">${cards('blue')}
       <!-- left gap under blue picks: champions burned by Fearless for this game -->
       <div class="panel side fearless">
-        <h3 class="display">Fearless locked <small>${locked.size}</small></h3>
+        <h3 class="display">Fearless locked <small>${locked.size} · ${champs.size - gone.size} available</small></h3>
         ${fearless || `<p class="empty">${series.current ? 'No picks in earlier games.' : 'Champions picked in earlier games of the series show up here, locked for both teams.'}</p>`}
       </div>
     </section>
@@ -149,17 +172,15 @@ function render() {
     <button data-act="skip" ${step?.kind === 'ban' ? '' : 'disabled'}>Skip ban</button>
     <button data-act="undo" ${at ? '' : 'disabled'}>Undo</button>
     <span class="spacer"></span>
-    <input data-team="0" value="${esc(series.teams[0])}" list="teams" aria-label="Team 1"> vs
-    <input data-team="1" value="${esc(series.teams[1])}" list="teams" aria-label="Team 2">
+    ${teamSelect(0)} vs ${teamSelect(1)}
     <select data-bo aria-label="Best of">${[1, 3, 5].map(n => `<option value="${n}" ${n === series.bestOf ? 'selected' : ''}>Bo${n}</option>`).join('')}</select>
     <button data-act="reset">New series</button>
-    <span class="badge ${stats.source}">${stats.source === 'grid' ? `GRID · ${stats.games} games` : 'Sample data'}</span>
-    <datalist id="teams">${Object.keys(stats.teams).map(t => `<option value="${esc(t)}">`).join('')}</datalist>
+    <span class="badge ${stats.source}">${stats.source === 'grid' ? `${(stats.sources ?? ['GRID']).join(' + ')} · ${stats.games} games · ${stats.from?.slice(0, 10)} → ${stats.to?.slice(0, 10)}` : 'Sample data'}</span>
   </div>
 
   <div class="coach">
     ${prio(series.teams[0])}${prio(series.teams[1])}
-    <div id="matchup" class="panel matchup">Hover a champion for matchup data.</div>
+    <div id="intel" class="panel intel">${intel(focus ?? selected)}</div>
   </div>`;
 
   app.querySelector('.grid')!.scrollTop = scroll;
@@ -182,21 +203,31 @@ function lock(c: string | null) {
   fresh = -1;
 }
 
-function showMatchup(k: string) {
+// Champion intel: rates, lane counters, and record vs the enemy's current picks.
+function intel(k: string | null) {
+  if (!k) return '<p class="hint">Hover or select a champion to see pick/ban rates and lane counters.</p>';
   const g = series.games[series.current];
   const mySide = ORDER[g.actions.length]?.side ?? 'blue';
   const enemy = picks(g, mySide === 'blue' ? 'red' : 'blue');
-  const m = stats.matchups[k] ?? {};
   const s = stats.global.champs[k];
-  const line = (b: string, [n, w]: [number, number]) => `<li>${img(b)} vs ${esc(nameOf(b))}: <b>${pct(w, n)}</b> <small>${w}-${n - w}</small></li>`;
-  // vs current enemy picks if any, otherwise best/worst recorded matchups
-  const rows = enemy.length
-    ? enemy.map(b => (m[b] ? line(b, m[b]) : `<li>${img(b)} vs ${esc(nameOf(b))}: <small>no games</small></li>`))
-    : Object.entries(m).filter(([, [n]]) => n >= 2).sort(([, a], [, b]) => b[1] / b[0] - a[1] / a[0])
-        .filter((_, i, all) => i < 3 || i >= all.length - 3).map(([b, v]) => line(b, v));
-  app.querySelector('#matchup')!.innerHTML = `<h3 class="display">${esc(nameOf(k))}</h3>
-    <p>${s ? `${s.picks}P · ${s.bans}B · ${pct(s.wins, s.picks)} WR overall` : 'No games in data'}</p>
-    <h4>${enemy.length ? `vs ${mySide === 'blue' ? 'red' : 'blue'} picks` : 'Best / worst matchups'}</h4><ul>${rows.join('') || '<li>No data</li>'}</ul>`;
+  const n = stats.games;
+  const { counteredBy, strongInto } = laneMatchups(stats, k);
+  const row = (c: string, w: number, games: number) => `<li data-champ="${c}">${img(c)}<span>${esc(nameOf(c))}</span>
+    <b>${pct(w, games)}</b><small>${w}-${games - w}</small></li>`;
+  const list = (title: string, rows: string[]) => `<h4>${title}</h4><ul>${rows.join('') || '<li class="hint">Not enough games</li>'}</ul>`;
+  return `<header>${img(k)}<div><h3 class="display">${esc(nameOf(k))}</h3><small>${mainRole(stats, k) || 'No role data'}</small></div></header>
+    <div class="tiles">
+      <div><b>${s ? pct(s.picks, n) : '–'}</b><small>Pick rate</small></div>
+      <div><b>${s ? pct(s.bans, n) : '–'}</b><small>Ban rate</small></div>
+      <div><b>${s ? pct(s.picks + s.bans, n) : '–'}</b><small>Presence</small></div>
+      <div><b>${s ? pct(s.wins, s.picks) : '–'}</b><small>Win rate · ${s?.picks ?? 0}g</small></div>
+    </div>
+    ${list(`Countered by (lane) · their WR`, counteredBy.map(r => row(r.champ, r.n - r.w, r.n)))}
+    ${list(`Strong into (lane) · ${esc(nameOf(k))} WR`, strongInto.map(r => row(r.champ, r.w, r.n)))}
+    ${enemy.length ? list(`vs ${mySide === 'blue' ? 'red' : 'blue'} picks · ${esc(nameOf(k))} WR`, enemy.map(b => {
+      const [games, w] = stats.matchups[k]?.[b] ?? [0, 0];
+      return row(b, w, games);
+    })) : ''}`;
 }
 
 app.addEventListener('click', e => {
@@ -204,7 +235,7 @@ app.addEventListener('click', e => {
   if (!el || (el as HTMLButtonElement).disabled) return;
   const g = series.games[series.current];
   const d = el.dataset;
-  if (d.champ) { if (unavailable(series).has(d.champ)) return; selected = d.champ; }
+  if (d.champ) { focus = d.champ; if (!unavailable(series).has(d.champ)) selected = d.champ; }
   else if (d.tag) tag = tag === d.tag ? '' : d.tag;
   else if (d.game) { series.current = +d.game; selected = null; turnStart = Date.now(); }
   else if (d.act === 'lock') return lock(selected);
@@ -271,8 +302,11 @@ app.addEventListener('input', e => {
 });
 
 app.addEventListener('mouseover', e => {
-  const k = (e.target as HTMLElement).closest<HTMLElement>('[data-champ]')?.dataset.champ;
-  if (k) showMatchup(k);
+  const t = e.target as HTMLElement;
+  const k = t.closest<HTMLElement>('[data-champ]')?.dataset.champ;
+  if (!k || k === focus || t.closest('#intel')) return; // don't let the panel replace itself
+  focus = k;
+  app.querySelector('#intel')!.innerHTML = intel(k);
 });
 
 setInterval(() => {

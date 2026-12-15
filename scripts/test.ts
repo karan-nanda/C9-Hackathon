@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { ORDER, act, newSeries, picks, unavailable } from '../src/draft.ts';
-import { priority } from '../src/stats.ts';
-import { aggregate } from './ingest-grid.ts';
+import { assignRoles, laneMatchups, mainRole, priority } from '../src/stats.ts';
+import { aggregate, laneOrder, teamName } from './ingest-grid.ts';
+import { toState } from './leaguepedia.ts';
 
 // draft order
 assert.equal(ORDER.length, 20);
@@ -27,7 +28,10 @@ assert.equal(unavailable(s).size, 11);
 
 // GRID aggregation
 const stats = aggregate([{ games: [{
-  teams: [{ id: '1', name: 'C9', won: true }, { id: '2', name: 'TL', won: false }],
+  teams: [
+    { id: '1', name: 'C9', won: true, laneOrder: ['Jax', 'Vi', 'Azir', 'Varus', 'Rell'] },
+    { id: '2', name: 'TL', won: false, laneOrder: ['Gwen', 'Sejuani', 'Orianna', 'Ezreal', 'Alistar'] },
+  ],
   draftActions: [
     { type: 'ban', drafter: { id: '1' }, draftable: { name: "Kai'Sa" }, sequenceNumber: 1 },
     { type: 'pick', drafter: { id: '1' }, draftable: { name: 'Azir' }, sequenceNumber: 7 },
@@ -41,5 +45,47 @@ assert.deepEqual(stats.teams.C9.champs.azir, { picks: 1, wins: 1, bans: 0, early
 assert.deepEqual(stats.matchups.azir.orianna, [1, 1]);
 assert.deepEqual(stats.matchups.vi.azir, [1, 0]);
 assert.deepEqual(priority(stats.teams.TL, new Set(['vi'])).map(p => p.champ), ['orianna']);
+
+assert.deepEqual(stats.lanes!.azir, { orianna: [1, 1] }); // lane = same roster index
+assert.deepEqual(stats.lanes!.orianna, { azir: [1, 0] });
+assert.equal(mainRole(stats, 'rell'), 'Support');
+assert.deepEqual(laneMatchups(stats, 'orianna', 1).counteredBy.map(r => r.champ), ['azir']);
+assert.deepEqual(laneMatchups(stats, 'azir', 1).strongInto.map(r => r.champ), ['orianna']);
+
+// role inference: jungle by monsters, support by fewest minions, lanes by map side
+const p = (name: string, id: string, minion: number, monster = 0) =>
+  ({ id, character: { name }, unitKills: [{ unitName: 'minion', count: minion }, { unitName: 'neutralMinion', count: monster }] });
+assert.deepEqual(laneOrder(
+  [p('Ezreal', 'b', 250), p('Rell', 's', 30), p('Vi', 'j', 20, 150), p('Jax', 't', 240), p('Azir', 'm', 260)],
+  { t: [{ x: 1500, y: 9000 }], m: [{ x: 7000, y: 7200 }], b: [{ x: 11000, y: 1500 }] })?.map(p => p.character.name),
+  ['Jax', 'Vi', 'Azir', 'Ezreal', 'Rell']);
+
+// leaguepedia row -> 20 draft actions in pro order, Team1 = blue
+const row: any = { startedAt: 'x', league: 'LPL', Team1: 'IG', Team2: 'JDG', Winner: '1', roles1: 'a,b,c,d,e' };
+for (const t of [1, 2]) for (let i = 1; i <= 5; i++) { row[`Team${t}Ban${i}`] = `b${t}${i}`; row[`Team${t}Pick${i}`] = `p${t}${i}`; }
+const lp = toState(row).games[0].draftActions.sort((a, b) => a.sequenceNumber - b.sequenceNumber);
+assert.deepEqual(lp.map(a => a.sequenceNumber), ORDER.map((_, i) => i + 1));
+assert.deepEqual(lp.map(a => (a.drafter.id === 'IG' ? 'blue' : 'red') + a.type), ORDER.map(o => o.side + o.kind));
+assert.equal(lp[16].draftable.name, 'p24'); // seq 17 = red pick 4
+
+// renamed teams merge into one entry
+const merged = aggregate([
+  { games: [{ teams: [{ id: 'g1', name: 'Gen.G Esports', won: true }, { id: 'x', name: 'X', won: false }], draftActions: [{ type: 'pick', drafter: { id: 'g1' }, draftable: { name: 'Azir' }, sequenceNumber: 7 }] }] },
+  { games: [{ teams: [{ id: 'Gen.G', name: 'Gen.G', won: false }, { id: 'x', name: 'X', won: true }], draftActions: [{ type: 'pick', drafter: { id: 'Gen.G' }, draftable: { name: 'Azir' }, sequenceNumber: 7 }] }] },
+]);
+assert.equal(teamName('OKSavingsBank BRION'), 'HANJIN BRION');
+assert.deepEqual(Object.keys(merged.teams).sort(), ['Gen.G', 'X']);
+assert.deepEqual(merged.teams['Gen.G'].champs.azir, { picks: 2, wins: 1, bans: 0, early: 2 });
+
+// flex pick: Varus is mostly bot, but with Ezreal (bot only) already picked it goes top
+const rs = { ...merged, roles: { varus: [3, 0, 0, 10, 0], ezreal: [0, 0, 0, 20, 0], vi: [0, 15, 0, 0, 0] } };
+assert.deepEqual(assignRoles(rs, ['varus']), [3]);
+assert.deepEqual(assignRoles(rs, ['ezreal', 'varus', 'vi']), [3, 0, 1]);
+
+// lineup = most games per role over the last 10, so a one-off sub doesn't replace the starter
+const lineup = (top: string, i: number) => ({ games: [{ startedAt: `2026-01-${10 + i}`, teams: [
+  { id: 'a', name: 'A', won: true, lanePlayers: [top, 'J', 'M', 'B', 'S'] }, { id: 'z', name: 'Z', won: false }] }] });
+const rost = aggregate(['Starter', 'Starter', 'Starter', 'Test1'].map(lineup));
+assert.deepEqual(rost.teams.A.roster, ['Starter', 'J', 'M', 'B', 'S']);
 
 console.log('all tests passed');

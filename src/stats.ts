@@ -1,15 +1,63 @@
 // Aggregated draft stats, produced by scripts/ingest-grid.ts (public/stats.json).
 export type ChampStat = { picks: number; wins: number; bans: number; early: number };
-export type TeamStats = { games: number; champs: Record<string, ChampStat> };
+export type TeamStats = {
+  games: number;
+  champs: Record<string, ChampStat>;
+  league?: string;
+  roster?: string[]; // current lineup: top, jungle, mid, bot, support
+};
 export type Stats = {
   source: 'grid' | 'sample';
+  sources?: string[]; // e.g. GRID, Leaguepedia
   generatedAt: string;
   games: number;
+  from?: string; // earliest / latest game start in the data
+  to?: string;
   global: TeamStats;
   teams: Record<string, TeamStats>;
   // matchups[a][b] = [games where a faced b, wins for a's side]
   matchups: Record<string, Record<string, [number, number]>>;
+  roles?: Record<string, number[]>; // games played in each of ROLES
+  lanes?: Record<string, Record<string, [number, number]>>; // like matchups, same-lane opponents only
 };
+
+export const ROLES = ['Top', 'Jungle', 'Mid', 'Bot', 'Support'];
+
+export function mainRole(st: Stats, c: string) {
+  const r = st.roles?.[c];
+  return r ? ROLES[r.indexOf(Math.max(...r))] : '';
+}
+
+// Roles for a team's picks so far: the assignment (each role used once) that best fits each
+// champion's role history, so flex picks land where the rest of the draft leaves room.
+// Returns a role index per champion. 5 picks = at most 120 permutations.
+export function assignRoles(st: Stats, champs: string[]): number[] {
+  const fit = (c: string, r: number) => {
+    const h = st.roles?.[c];
+    const total = h ? h.reduce((a, b) => a + b, 0) : 0;
+    return Math.log(((h?.[r] ?? 0) + 0.1) / (total + 0.5)); // smoothed share of games in role r
+  };
+  let best: number[] = [], bestScore = -Infinity;
+  const go = (i: number, used: number[], score: number) => {
+    if (i === champs.length) { if (score > bestScore) { bestScore = score; best = [...used]; } return; }
+    for (let r = 0; r < 5; r++) if (!used.includes(r)) go(i + 1, [...used, r], score + fit(champs[i], r));
+  };
+  go(0, [], 0);
+  return best;
+}
+
+// Lane opponents of c with at least `min` games, from c's point of view.
+// counteredBy: opponents that beat c most; strongInto: opponents c beats most.
+export function laneMatchups(st: Stats, c: string, min = 2) {
+  const rows = Object.entries(st.lanes?.[c] ?? {})
+    .filter(([, [n]]) => n >= min)
+    .map(([champ, [n, w]]) => ({ champ, n, w, wr: w / n }));
+  const by = (f: (r: typeof rows[0]) => number) => [...rows].sort((a, b) => f(b) - f(a) || b.n - a.n);
+  return {
+    counteredBy: by(r => -r.wr).filter(r => r.wr < 0.5).slice(0, 5),
+    strongInto: by(r => r.wr).filter(r => r.wr > 0.5).slice(0, 5),
+  };
+}
 
 // Normalizes "Kai'Sa" / "KaiSa" / "Wukong" so GRID names match Data Dragon names.
 export const key = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, '');
