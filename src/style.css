@@ -1,0 +1,63 @@
+:root { --bg: #0d1117; --panel: #161b22; --line: #30363d; --text: #e6edf3; --dim: #8b949e; --blue: #2f81f7; --red: #e5534b; --gold: #d4a72c; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.4 system-ui, sans-serif; }
+#app { padding: 12px 16px; }
+button, input, select { font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 5px 9px; }
+button:not(:disabled) { cursor: pointer; }
+button:disabled { opacity: .4; }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--blue); }
+
+header { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+header h1 { margin: 0 12px 0 0; font-size: 20px; }
+.badge { font-size: 12px; padding: 2px 8px; border-radius: 10px; }
+.badge.sample { background: #5a3e00; color: #ffd98a; }
+.badge.grid { background: #0f3d22; color: #7ee2a8; }
+
+nav { display: flex; gap: 6px; margin: 12px 0 6px; flex-wrap: wrap; }
+nav button { display: flex; flex-direction: column; align-items: flex-start; }
+nav button.on { border-color: var(--gold); }
+nav small { color: var(--dim); font-size: 11px; }
+.locked { margin: 4px 0 12px; color: var(--dim); display: flex; align-items: center; gap: 3px; flex-wrap: wrap; }
+.locked img { width: 24px; height: 24px; filter: grayscale(1); border-radius: 4px; }
+
+.layout { display: grid; grid-template-columns: 170px 1fr 170px 300px; gap: 12px; align-items: start; }
+.side h2 { font-size: 15px; margin: 0 0 8px; padding-bottom: 4px; border-bottom: 3px solid; overflow: hidden; text-overflow: ellipsis; }
+.side.blue h2 { border-color: var(--blue); }
+.side.red h2 { border-color: var(--red); }
+.bans { display: grid; grid-template-columns: repeat(5, 1fr); gap: 3px; margin-bottom: 10px; }
+.bans img, .bans .empty { width: 100%; aspect-ratio: 1; filter: grayscale(1); }
+.picks { display: flex; flex-direction: column; gap: 5px; }
+.slot { display: flex; align-items: center; gap: 8px; border-radius: 6px; }
+.picks .slot { background: var(--panel); padding: 4px; }
+.picks img, .picks .empty { width: 44px; height: 44px; }
+.slot img, .empty { border-radius: 4px; display: block; background: #21262d; }
+.slot.active { outline: 2px solid var(--gold); }
+
+.status { font-size: 16px; font-weight: 600; padding: 6px 10px; border-radius: 6px; background: var(--panel); text-transform: capitalize; }
+.status.blue { border-left: 4px solid var(--blue); }
+.status.red { border-left: 4px solid var(--red); }
+.tools { display: flex; gap: 6px; margin: 8px 0; }
+.tools input { flex: 1; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(64px, 1fr)); gap: 4px; max-height: 70vh; overflow-y: auto; }
+.champ { padding: 2px; display: flex; flex-direction: column; align-items: center; font-size: 10px; }
+.champ img { width: 52px; height: 52px; border-radius: 4px; }
+.champ span { max-width: 60px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.champ:disabled img { filter: grayscale(1); }
+.champ.locked { border-color: var(--red); }
+
+aside h2 { font-size: 15px; margin: 0 0 8px; }
+.prio, .matchup { background: var(--panel); border-radius: 6px; padding: 8px; margin-bottom: 10px; }
+.prio h3, .matchup h3 { margin: 0 0 6px; font-size: 14px; }
+.prio h3 small, .prio em { color: var(--dim); font-weight: 400; font-size: 11px; }
+.prio ol, .matchup ul { list-style: none; margin: 0; padding: 0; }
+.prio li { display: grid; grid-template-columns: 28px 1fr auto; column-gap: 6px; align-items: center; padding: 3px; border-radius: 4px; cursor: pointer; }
+.prio li:hover { background: #21262d; }
+.prio li img, .prio li .empty { width: 28px; height: 28px; grid-row: span 2; }
+.prio small, .matchup small, .matchup p { color: var(--dim); font-size: 11px; }
+.score { color: var(--gold); font-variant-numeric: tabular-nums; }
+.matchup h4 { margin: 8px 0 4px; font-size: 12px; color: var(--dim); }
+.matchup li { display: flex; align-items: center; gap: 6px; padding: 2px 0; }
+.matchup img, .matchup .empty { width: 22px; height: 22px; }
+.matchup p { margin: 0; }
+
+@media (max-width: 1100px) { .layout { grid-template-columns: 150px 1fr 150px; } aside { grid-column: 1 / -1; } }

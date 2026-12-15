@@ -1,0 +1,17 @@
+{
+  "name": "fearless-draft",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "preview": "vite preview",
+    "test": "node --experimental-strip-types scripts/test.ts",
+    "ingest": "node --experimental-strip-types scripts/ingest-grid.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "typescript": "^7.0.2",
+    "vite": "^6.4.6"
+  }
+}
