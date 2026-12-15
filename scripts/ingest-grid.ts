@@ -5,7 +5,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { decompress } from 'fzstd';
-import { type Stats, type TeamStats, blank, key } from '../src/stats.ts';
+import { type Stats, type TeamStats, blank, key, phaseOf } from '../src/stats.ts';
 import { fetchLeaguepedia, fetchRosters } from './leaguepedia.ts';
 
 // Team renames and GRID/Leaguepedia spelling differences -> one name (keys are key()-normalized).
@@ -19,7 +19,7 @@ export const teamName = (n: string) => ALIAS[key(n)] ?? n;
 const EARLY = 12; // sequence 1-12 = first ban phase + first pick phase
 
 export function aggregate(seriesStates: any[], since = ''): Stats {
-  const out: Stats = { source: 'grid', generatedAt: new Date().toISOString(), games: 0, global: { games: 0, champs: {} }, teams: {}, matchups: {}, roles: {}, lanes: {} };
+  const out: Stats = { source: 'grid', generatedAt: new Date().toISOString(), games: 0, global: { games: 0, champs: {} }, teams: {}, matchups: {}, roles: {}, lanes: {}, synergy: {} };
   const byId: Record<string, TeamStats> = {};
   const names: Record<string, string> = {}; // team id -> latest name (input is chronological)
   const recent: Record<string, [string, string[]][]> = {}; // team id -> [date, lineup] per game
@@ -40,6 +40,7 @@ export function aggregate(seriesStates: any[], since = ''): Stats {
       const ts = (byId[t.id] ??= { games: 0, champs: {} });
       ts.games++;
       if (ss.league) ts.league = ss.league;
+      if (t.side === 'blue' || t.side === 'red') (ts.sideGames ??= [0, 0])[t.side === 'red' ? 1 : 0]++;
       if (t.lanePlayers?.length === 5) (recent[t.id] ??= []).push([g.startedAt ?? '', t.lanePlayers.map((p: string) => p.trim())]);
       names[t.id] = teamName(t.name);
       picked[t.id] = [];
@@ -59,10 +60,21 @@ export function aggregate(seriesStates: any[], since = ''): Stats {
         if (Number(a.sequenceNumber) <= EARLY) s.early++;
       }
       if (a.type !== 'ban') picked[t.id].push(c);
+      const seq = Number(a.sequenceNumber);
+      if ((t.side === 'blue' || t.side === 'red') && seq >= 1 && seq <= 20) {
+        const ph = (byId[t.id].phases ??= [[{}, {}, {}, {}], [{}, {}, {}, {}]])[t.side === 'red' ? 1 : 0][phaseOf(seq)];
+        ph[c] = (ph[c] ?? 0) + 1;
+      }
     }
 
     const [x, y] = sides;
     for (const [me, them] of [[x, y], [y, x]]) {
+      for (const a of picked[me.id]) for (const b of picked[me.id]) {
+        if (a === b) continue;
+        const m = ((out.synergy![a] ??= {})[b] ??= [0, 0]);
+        m[0]++;
+        if (me.won) m[1]++;
+      }
       for (const a of picked[me.id]) for (const b of picked[them.id]) {
         const m = ((out.matchups[a] ??= {})[b] ??= [0, 0]);
         m[0]++;
@@ -109,6 +121,11 @@ export function aggregate(seriesStates: any[], since = ''): Stats {
         }
       });
     }
+    if (t.sideGames) { prev.sideGames ??= [0, 0]; prev.sideGames[0] += t.sideGames[0]; prev.sideGames[1] += t.sideGames[1]; }
+    t.phases?.forEach((phs, side) => phs.forEach((ph, i) => {
+      const into = ((prev.phases ??= [[{}, {}, {}, {}], [{}, {}, {}, {}]])[side][i]);
+      for (const [c, n] of Object.entries(ph)) into[c] = (into[c] ?? 0) + n;
+    }));
     for (const [c, s] of Object.entries(t.champs)) {
       const p = champ(prev, c);
       p.picks += s.picks; p.wins += s.wins; p.bans += s.bans; p.early += s.early;
@@ -124,6 +141,11 @@ export function aggregate(seriesStates: any[], since = ''): Stats {
       for (const [, l] of last) n[l[r]] = (n[l[r]] ?? 0) + 1;
       return Object.entries(n).sort((a, b) => b[1] - a[1])[0][0];
     });
+  }
+  // one-off pairs are noise and most of the file size
+  for (const a of Object.keys(out.synergy!)) {
+    for (const [b, [n]] of Object.entries(out.synergy![a])) if (n < 2) delete out.synergy![a][b];
+    if (!Object.keys(out.synergy![a]).length) delete out.synergy![a];
   }
   return out;
 }

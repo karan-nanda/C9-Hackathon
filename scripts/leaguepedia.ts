@@ -90,7 +90,7 @@ export function toState(r: any) {
       startedAt: r.startedAt,
       draftActions,
       teams: ([1, 2] as const).map(n => ({
-        id: team(n), name: team(n), won: r.Winner === String(n),
+        id: team(n), name: team(n), won: r.Winner === String(n), side: n === 1 ? 'blue' : 'red',
         laneOrder: r[`roles${n}`]?.split(','), // top, jungle, mid, bot, support
       })),
     }],

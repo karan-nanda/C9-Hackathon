@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { ORDER, act, newSeries, picks, unavailable } from '../src/draft.ts';
-import { assignRoles, laneMatchups, mainRole, priority } from '../src/stats.ts';
+import { assignRoles, bestWith, synergyPicks, laneMatchups, mainRole, predictNext, priority } from '../src/stats.ts';
 import { aggregate, laneOrder, teamName } from './ingest-grid.ts';
 import { toState } from './leaguepedia.ts';
 
@@ -87,5 +87,24 @@ const lineup = (top: string, i: number) => ({ games: [{ startedAt: `2026-01-${10
   { id: 'a', name: 'A', won: true, lanePlayers: [top, 'J', 'M', 'B', 'S'] }, { id: 'z', name: 'Z', won: false }] }] });
 const rost = aggregate(['Starter', 'Starter', 'Starter', 'Test1'].map(lineup));
 assert.deepEqual(rost.teams.A.roster, ['Starter', 'J', 'M', 'B', 'S']);
+
+// draft habits by side + phase, and same-team synergy
+const habit = aggregate(['Azir', 'Azir', 'Orianna'].map((first, i) => ({ games: [{ startedAt: `2026-02-0${i + 1}`, teams: [
+  { id: 'a', name: 'A', side: 'blue', won: i < 2 }, { id: 'z', name: 'Z', side: 'red', won: i === 2 }],
+  draftActions: [
+    { type: 'pick', drafter: { id: 'a' }, draftable: { name: first }, sequenceNumber: 7 },
+    { type: 'pick', drafter: { id: 'a' }, draftable: { name: 'Vi' }, sequenceNumber: 10 },
+    { type: 'pick', drafter: { id: 'z' }, draftable: { name: 'Jax' }, sequenceNumber: 8 },
+  ] }] })));
+assert.deepEqual(habit.teams.A.sideGames, [3, 0]);
+assert.deepEqual(habit.teams.A.phases![0][1], { azir: 2, vi: 3, orianna: 1 });
+assert.deepEqual(habit.teams.Z.phases![1][1], { jax: 3 });
+assert.deepEqual(predictNext(habit.teams.A, 0, 7, c => c === 'vi').map(p => [p.champ, p.share]), [['azir', 2 / 3], ['orianna', 1 / 3]]);
+assert.deepEqual(habit.synergy!.azir.vi, [2, 2]);
+assert.equal(habit.synergy!.orianna, undefined); // 1 game together: dropped as noise
+assert.deepEqual(bestWith(habit, 'vi', 2).map(r => r.champ), ['azir']);
+const syn = { ...habit, synergy: { xayah: { rakan: [10, 8], nautilus: [10, 4] as [number, number] }, ezreal: { rakan: [4, 3] as [number, number] } } } as any;
+assert.deepEqual(synergyPicks(syn, ['xayah', 'ezreal'], () => false).map(r => [r.champ, r.n, r.w]), [['rakan', 14, 11]]); // summed over allies; Nautilus 4-6 dropped
+assert.deepEqual(synergyPicks(syn, ['xayah'], c => c === 'rakan'), []);
 
 console.log('all tests passed');

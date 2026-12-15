@@ -8,6 +8,10 @@ export type TeamStats = {
   // Champions this team played in each role (index = ROLES): pools[r][champ] = [games, wins].
   // Paired with roster[r] it gives each player's comfort pool.
   pools?: Record<string, [number, number]>[];
+  // Draft habits: phases[side][phase][champ] = times this team took that action in that phase,
+  // side 0 = blue, 1 = red; phase = PHASES index. sideGames[side] = games played on that side.
+  phases?: Record<string, number>[][];
+  sideGames?: [number, number];
 };
 export type Stats = {
   source: 'grid' | 'sample';
@@ -22,7 +26,50 @@ export type Stats = {
   matchups: Record<string, Record<string, [number, number]>>;
   roles?: Record<string, number[]>; // games played in each of ROLES
   lanes?: Record<string, Record<string, [number, number]>>; // like matchups, same-lane opponents only
+  synergy?: Record<string, Record<string, [number, number]>>; // same-team pairs: [games together, wins]
 };
+
+// Draft phases by sequence number (1-20): first bans, first picks, second bans, second picks.
+export const PHASES = ['first bans', 'first picks', 'second bans', 'second picks'];
+export const phaseOf = (seq: number) => (seq <= 6 ? 0 : seq <= 12 ? 1 : seq <= 16 ? 2 : 3);
+
+// What a team usually does at this point of the draft: its picks/bans in the same phase on the
+// same side, among champions still available (and, for picks, roles it hasn't filled).
+// share = this champion's part of the remaining candidates; n = times taken there.
+export function predictNext(t: TeamStats, side: 0 | 1, seq: number, skip: (c: string) => boolean, max = 4) {
+  const counts = t.phases?.[side]?.[phaseOf(seq)] ?? {};
+  const cand = Object.entries(counts).filter(([c]) => !skip(c));
+  const total = cand.reduce((a, [, n]) => a + n, 0);
+  return cand.sort((a, b) => b[1] - a[1]).slice(0, max).map(([champ, n]) => ({ champ, n, share: n / total }));
+}
+
+// Picks that have won most alongside a team's current picks: games/wins summed over each
+// ally pairing, win rate pulled toward 50% (+2/+2), at least `min` games together.
+export function synergyPicks(st: Stats, allies: string[], skip: (c: string) => boolean, min = 3, max = 3) {
+  const tot: Record<string, { n: number; w: number }> = {};
+  for (const a of allies) for (const [c, [n, w]] of Object.entries(st.synergy?.[a] ?? {})) {
+    if (skip(c) || allies.includes(c)) continue;
+    const t = (tot[c] ??= { n: 0, w: 0 });
+    t.n += n; t.w += w;
+  }
+  return Object.entries(tot)
+    .filter(([, t]) => t.n >= min)
+    .map(([champ, t]) => ({ champ, ...t, adj: (t.w + 2) / (t.n + 4) }))
+    .filter(r => r.adj > 0.5)
+    .sort((a, b) => b.adj - a.adj)
+    .slice(0, max);
+}
+
+// Best partners for c on the same team, by win rate pulled toward 50% (+2/+2) so 3-0 doesn't
+// outrank 15-5; at least `min` games together.
+export function bestWith(st: Stats, c: string, min = 3, max = 5) {
+  return Object.entries(st.synergy?.[c] ?? {})
+    .filter(([, [n]]) => n >= min)
+    .map(([champ, [n, w]]) => ({ champ, n, w, adj: (w + 2) / (n + 4) }))
+    .filter(r => r.adj > 0.5)
+    .sort((a, b) => b.adj - a.adj)
+    .slice(0, max);
+}
 
 export const ROLES = ['Top', 'Jungle', 'Mid', 'Bot', 'Support'];
 

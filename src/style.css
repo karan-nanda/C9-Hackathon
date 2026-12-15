@@ -128,7 +128,7 @@ button:disabled { opacity: .4; }
 .gtab { display: flex; flex-direction: column; align-items: flex-start; }
 .gtab small { color: var(--dim); font-size: 10px; }
 .gtab.on { border-color: var(--gold2); box-shadow: 0 0 10px rgba(200, 170, 110, .4); }
-.badge { font-size: 11px; padding: 3px 9px; border-radius: 10px; }
+.badge { font-size: 11px; padding: 3px 9px; border-radius: 10px; white-space: nowrap; }
 .badge.sample { background: #5a3e00; color: #ffd98a; }
 .badge.grid { background: #0f3d22; color: #7ee2a8; }
 
@@ -179,6 +179,17 @@ button:disabled { opacity: .4; }
 .rec img { width: 28px; height: 28px; border-radius: 50%; display: block; }
 .rec span { display: flex; flex-direction: column; line-height: 1.2; }
 .rec small { color: var(--dim); font-size: 10px; }
+/* likely-next row: teal instead of ban red */
+.predict .rec { border-color: var(--teal); background: rgba(10, 60, 70, .55); }
+.predict .rec.on, .predict .rec:not(:disabled):hover { border-color: var(--teal); box-shadow: 0 0 10px rgba(10, 200, 185, .45); }
+/* fearless squeeze: gold, it targets a player's pool rather than a strong champion */
+/* synergy picks: green */
+.rec.combo { border-color: #3fb950; background: rgba(20, 70, 35, .6); }
+.rec.combo.on, .rec.combo:not(:disabled):hover { border-color: #56d364; box-shadow: 0 0 10px rgba(63, 185, 80, .45); }
+.rec.squeeze { border-color: var(--gold); background: rgba(80, 60, 20, .6); }
+.pools li.thin .who b { color: #ff8a8a; }
+.pools li.thin .who b::after { content: ' · thinnest'; color: var(--dim); font-weight: 400; font-size: 10px; }
+.pools .who .next { color: var(--gold); font-size: 10px; }
 .rec.on, .rec:not(:disabled):hover { border-color: #ff4655; box-shadow: 0 0 10px rgba(255, 70, 85, .45); }
 
 /* Saved-series panel: scrollable list of entries, each with a delete (×) button */
