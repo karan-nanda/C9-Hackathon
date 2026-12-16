@@ -89,7 +89,7 @@ button:disabled { opacity: .4; }
 
 .picker { align-self: start; /* don't stretch to the taller side columns */ position: relative; padding: 8px 22px 10px; }
 .picker::before {
-  content: ''; position: absolute; inset: 62px -14px -4px; /* frames toolbar + grid; the strip sits above it */ border-radius: 50% / 64px; pointer-events: none;
+  content: ''; position: absolute; inset: -14px -14px 64px; /* frames toolbar + grid; the strip sits below it */ border-radius: 70px / 44px; /* rounded, but the corners clear the toolbar */ pointer-events: none;
   border: 2px solid rgba(200, 170, 110, .22); border-top-color: rgba(200, 170, 110, .45);
   background: radial-gradient(ellipse at 50% 40%, rgba(10, 200, 185, .06), rgba(1, 10, 19, .6) 70%);
 }
@@ -122,14 +122,14 @@ button:disabled { opacity: .4; }
 
 /* ── recommendation strip: who acts · one row of chips · +N · Lock In/Ban · Undo ──
    Fixed height in every state (ban, pick, empty, complete) so the grid never jumps. */
-.strip { position: relative; display: flex; align-items: center; gap: 8px; height: 50px; margin: 0 -12px 34px; }
+.strip { position: relative; display: flex; align-items: center; gap: 8px; height: 50px; margin: 14px -12px 0; }
 .strip .who { flex: none; width: 116px; display: flex; flex-direction: column; padding-left: 8px; border-left: 3px solid var(--goldDim); line-height: 1.25; }
 .strip .who.blue { border-left-color: var(--blue); }
 .strip .who.red { border-left-color: var(--red); }
 .strip .who small { color: var(--dim); font-size: 11px; text-transform: uppercase; letter-spacing: .08em; }
 .strip .who b { font-size: 13px; line-height: 1.15; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
 .strip .row { flex: 1; min-width: 0; display: flex; flex-wrap: nowrap; align-items: center; gap: 6px; }
-.strip .row .rec { flex: 1 1 0; min-width: 0; max-width: 210px; }
+.strip .row .rec { flex: 1 1 auto; min-width: 0; max-width: 220px; } /* size to content first: long labels get the room */
 .strip .none { margin: 0; color: var(--dim); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .more { flex: none; padding: 5px 9px; border-radius: 14px; color: var(--gold); border-color: var(--goldDim); background: rgba(1, 10, 19, .8); font-weight: 600; font-variant-numeric: tabular-nums; }
 .more[aria-expanded='true'] { border-color: var(--gold); background: rgba(200, 170, 110, .12); }
@@ -146,9 +146,10 @@ button:disabled { opacity: .4; }
 .lockin:disabled { border-color: var(--goldDim); color: var(--dim); }
 /* +N: every suggestion grouped by reason, dropped over the grid so nothing below moves */
 .recs-all {
-  position: absolute; top: calc(100% + 4px); left: 0; right: 0; z-index: 20; max-height: 50vh; overflow-y: auto;
-  padding: 8px 10px 10px; background: rgba(4, 12, 20, .97); border: 1px solid var(--goldDim); border-top: 2px solid var(--gold);
-  box-shadow: 0 12px 30px rgba(0, 0, 0, .6); animation: fadein .15s; scrollbar-width: thin; scrollbar-color: var(--goldDim) transparent;
+  /* opens upward over the grid: the strip is at the bottom of the picker */
+  position: absolute; bottom: calc(100% + 4px); left: 0; right: 0; z-index: 20; max-height: 50vh; overflow-y: auto;
+  padding: 8px 10px 10px; background: rgba(4, 12, 20, .97); border: 1px solid var(--goldDim); border-bottom: 2px solid var(--gold);
+  box-shadow: 0 -12px 30px rgba(0, 0, 0, .6); animation: fadein .15s; scrollbar-width: thin; scrollbar-color: var(--goldDim) transparent;
 }
 .recs-all h4 { margin: 6px 0 4px; color: var(--dim); font-size: 11px; font-weight: 400; text-transform: uppercase; letter-spacing: .08em; }
 .recs-all section + section { margin-top: 4px; }
@@ -226,8 +227,10 @@ button:disabled { opacity: .4; }
 .rec b { font-size: 12px; }
 .rec small { color: var(--dim); font-size: 11px; }
 .rec .kind {
-  font: 600 9px/1.3 system-ui, sans-serif; text-transform: uppercase; letter-spacing: .08em;
+  font: 600 9px/1.3 system-ui, sans-serif; text-transform: uppercase; letter-spacing: .04em;
   align-self: flex-start; padding: 0 4px; border: 1px solid; border-radius: 3px; color: var(--gold); font-style: normal;
+  /* one line always ("Ban their best" is the longest): chips keep the same height */
+  max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .rec.rec-ban { border-color: var(--red); background: rgba(74, 20, 32, .7); }
 .rec.rec-ban .kind { color: #ff8a8a; }
