@@ -20,16 +20,28 @@ let champs = new Map<string, Champ>();
 let stats: Stats;
 let search = '';
 let tag = '';
+let hideOut = false; // "Hide unavailable": drop series-locked and this-game banned/picked champions from the grid
 let selected: string | null = null;
 let focus: string | null = null; // last hovered champion, shown in the intel panel
 let fresh = -1; // action index just locked: plays the lock-in animation once
 let shownGame = -1; // replay the slide-in only when the game changes
 let turnStart = Date.now();
+let moreOpen = false; // "+N" list of every recommendation, under the strip; closed on lock, undo, game switch, Escape
 
 const esc = (s: string) => s.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const pct = (w: number, g: number) => (g ? `${Math.round((w / g) * 100)}%` : '–');
 const nameOf = (k: string) => champs.get(k)?.name ?? k;
 const img = (k: string | null | undefined) => (k && champs.get(k) ? `<img src="${champs.get(k)!.img}" alt="${esc(nameOf(k))}">` : '');
+// A recommendation candidate. `kind` is the action (class rec-<kind>: 'ban' red family, 'pick' neutral gold outline);
+// `type` names why it's suggested (Ban, Squeeze, Usual, Synergy, Priority), so the meaning never rests on colour
+// alone. `why` is the short one-line reason with its sample size (strip); `long` the full reason line (+N list);
+// `group` the heading it's listed under in the +N list; `title` the tooltip (already escaped).
+type Rec = { c: string; kind: 'ban' | 'pick'; type: string; group: string; why: string; long: string; title: string; squeeze?: boolean };
+// One chip. Selected (.on) is the only gold-glow state, as in the grid. `extra` = the 4th strip chip, hidden ≤1440px.
+const chip = (r: Rec, long = false, extra = false) =>
+  `<button class="rec rec-${r.kind}${r.squeeze ? ' squeeze' : ''}${r.c === selected ? ' on' : ''}${extra ? ' extra' : ''}" data-champ="${r.c}" title="${r.title}">
+    ${img(r.c)}<span><i class="kind">${r.type}</i><b>${esc(nameOf(r.c))}</b><small>${long ? r.long : r.why}</small></span></button>`;
+const STRIP = 4; // chips in the strip row (3 at ≤1440px, see .rec.extra in style.css)
 const slots = (side: Side, kind: 'ban' | 'pick') =>
   ORDER.map((s, i) => [s, i] as const).filter(([s]) => s.side === side && s.kind === kind);
 
@@ -147,68 +159,123 @@ function render() {
   // their own record. Win rate is pulled toward 50% (+2 wins, +2 losses) so a 3-0 doesn't
   // outrank a 12-6, then weighted by sqrt(games). Champions for a role the enemy has
   // already filled this game are skipped: banning them would be wasted.
-  const recs = () => {
-    if (step?.kind !== 'ban') return '';
-    const enemy: Side = step.side === 'blue' ? 'red' : 'blue';
-    const team = teamOn(series, g, enemy);
+  const enemyOf = (side: Side): Side => (side === 'blue' ? 'red' : 'blue');
+  const banRecs = (): Rec[] => {
+    if (step?.kind !== 'ban') return [];
+    const team = teamOn(series, g, enemyOf(step.side));
     const t = stats.teams[team];
-    if (!t) return '';
-    const filled = new Set(assignRoles(stats, picks(g, enemy)));
-    const list = Object.entries(t.champs)
+    if (!t) return [];
+    const filled = new Set(assignRoles(stats, picks(g, enemyOf(step.side))));
+    return Object.entries(t.champs)
       .filter(([c, s]) => s.picks >= 3 && !gone.has(c) && champs.has(c) && !filled.has(teamRole(t, c)))
       .map(([c, s]) => ({ c, s, wr: (s.wins + 2) / (s.picks + 4) }))
       .filter(x => x.wr > 0.5)
       .sort((a, b) => b.wr * Math.sqrt(b.s.picks) - a.wr * Math.sqrt(a.s.picks))
-      .slice(0, 3);
-    // Fearless squeeze: the enemy player (in a role still open) closest to running out of comfort
-    // picks; banning their best remaining one pushes them further out of their pool for the series.
-    const squeeze = ROLES.map((_, r) => ({ r, left: comfort(t, r).filter(([c]) => !gone.has(c)) }))
+      .slice(0, 6)
+      .map(({ c, s }) => ({ c, kind: 'ban', type: 'Ban', group: `Ban vs ${esc(team)}`,
+        why: `won ${s.wins}/${s.picks}`, long: `they won ${s.wins} of ${s.picks} games with it`,
+        title: `${esc(team)} picked ${esc(nameOf(c))} in ${s.picks} of ${t.games} games and won ${s.wins}; banned it ${s.bans}×` }));
+  };
+
+  // Fearless squeeze: enemy players (in roles still open) close to running out of comfort picks,
+  // thinnest first; banning their best remaining one pushes them further out of their pool for the series.
+  const squeezeRecs = (): Rec[] => {
+    if (step?.kind !== 'ban') return [];
+    const team = teamOn(series, g, enemyOf(step.side));
+    const t = stats.teams[team];
+    if (!t) return [];
+    const filled = new Set(assignRoles(stats, picks(g, enemyOf(step.side))));
+    return ROLES.map((_, r) => ({ r, left: comfort(t, r).filter(([c]) => !gone.has(c)) }))
       .filter(x => !filled.has(x.r) && x.left.length && x.left.length <= 3)
-      .sort((a, b) => a.left.length - b.left.length)[0];
-    const sq = squeeze && !list.some(x => x.c === squeeze.left[0][0]) ? (() => {
-      const [c, [n, w]] = squeeze.left[0];
-      const who = esc(t.roster?.[squeeze.r] ?? ROLES[squeeze.r]);
-      return `<button class="rec squeeze ${c === selected ? 'on' : ''}" data-champ="${c}"
-        title="${who} has ${squeeze.left.length} comfort pick${squeeze.left.length === 1 ? '' : 's'} left in the series; ${esc(nameOf(c))} is their most played (${n} games, ${pct(w, n)} WR)">
-        ${img(c)}<span><b>Squeeze ${who}</b><small>ban ${esc(nameOf(c))} → ${squeeze.left.length - 1} left</small></span></button>`;
-    })() : '';
-    if (!list.length && !sq) return '';
-    return `<div class="recs"><small>Ban vs ${esc(team)}</small>${sq}${list.map(({ c, s }) => `<button class="rec ${c === selected ? 'on' : ''}" data-champ="${c}"
-      title="${esc(team)} picked ${esc(nameOf(c))} in ${s.picks} of ${t.games} games and won ${s.wins}; banned it ${s.bans}×">
-      ${img(c)}<span><b>Ban ${esc(nameOf(c))}</b><small>they won ${s.wins} of ${s.picks} games with it</small></span></button>`).join('')}</div>`;
+      .sort((a, b) => a.left.length - b.left.length)
+      .slice(0, 2)
+      .map(({ r, left }) => {
+        const [c, [n, w]] = left[0];
+        const who = esc(t.roster?.[r] ?? ROLES[r]);
+        const k = left.length - 1;
+        return { c, kind: 'ban', type: 'Squeeze', squeeze: true, group: `Fearless squeeze · ${esc(team)}`,
+          why: `${k} left · ${who}`, long: `${who} → ${k} comfort pick${k === 1 ? '' : 's'} left`,
+          title: `${who} has ${left.length} comfort pick${left.length === 1 ? '' : 's'} left in the series; ${esc(nameOf(c))} is their most played (${n} games, ${pct(w, n)} WR)` };
+      });
   };
 
   // Likely next action for the team on the clock, from its habits in this phase on this side.
-  const predict = () => {
-    if (!step) return '';
+  const predict = (): Rec[] => {
+    if (!step) return [];
     const team = teamOn(series, g, step.side);
     const t = stats.teams[team];
-    if (!t?.phases) return '';
+    if (!t?.phases) return [];
     const side = step.side === 'red' ? 1 : 0;
     const filled = new Set(assignRoles(stats, picks(g, step.side)));
     const list = predictNext(t, side, at + 1, c => gone.has(c) || !champs.has(c) ||
-      (step.kind === 'pick' && filled.has(teamRole(t, c))), 3); // a pick for a role they already have is unlikely
-    if (!list.length) return '';
+      (step.kind === 'pick' && filled.has(teamRole(t, c))), 4); // a pick for a role they already have is unlikely
     const did = step.kind === 'ban' ? 'banned' : 'picked';
     const games = t.sideGames?.[side] ?? 0;
-    return `<div class="recs predict"><small>${esc(team)} usually ${step.kind}s</small>${list.map(p => `<button class="rec ${p.champ === selected ? 'on' : ''}" data-champ="${p.champ}"
-      title="In ${games} games on ${step.side} side, ${esc(team)} ${did} ${esc(nameOf(p.champ))} in their ${PHASES[phaseOf(at + 1)]} ${p.n} times">
-      ${img(p.champ)}<span><b>${esc(nameOf(p.champ))}</b><small>${did} in ${p.n} of ${games} ${step.side}-side games</small></span></button>`).join('')}</div>`;
+    return list.map(p => ({ c: p.champ, kind: step.kind, type: 'Usual', group: `${esc(team)} usually ${step.kind}s`,
+      why: `${p.n}/${games} games`, long: `${did} in ${p.n} of ${games} ${step.side}-side games`,
+      title: `In ${games} games on ${step.side} side, ${esc(team)} ${did} ${esc(nameOf(p.champ))} in their ${PHASES[phaseOf(at + 1)]} ${p.n} times` }));
   };
 
-  // Pick steps: champions that have won most alongside this team's picks so far.
-  const combos = () => {
-    if (step?.kind !== 'pick') return '';
+  // Pick steps: champions that have won most alongside the clock team's picks so far.
+  const combos = (): Rec[] => {
+    if (step?.kind !== 'pick') return [];
     const allies = picks(g, step.side);
-    if (!allies.length) return '';
+    if (!allies.length) return [];
     const filled = new Set(assignRoles(stats, allies));
     const roleOf = (c: string) => ROLES.indexOf(mainRole(stats, c));
-    const list = synergyPicks(stats, allies, c => gone.has(c) || !champs.has(c) || filled.has(roleOf(c)));
-    if (!list.length) return '';
-    const withWho = allies.length === 1 ? esc(nameOf(allies[0])) : 'your picks';
-    return `<div class="recs combo"><small>Pairs well with ${withWho}</small>${list.map(r => `<button class="rec combo ${r.champ === selected ? 'on' : ''}" data-champ="${r.champ}"
-      title="${esc(nameOf(r.champ))} has won ${r.w} of ${r.n} games alongside ${withWho}">
-      ${img(r.champ)}<span><b>Pick ${esc(nameOf(r.champ))}</b><small>${r.w}–${r.n - r.w} together</small></span></button>`).join('')}</div>`;
+    const list = synergyPicks(stats, allies, c => gone.has(c) || !champs.has(c) || filled.has(roleOf(c)), 3, 4);
+    const withWho = allies.length === 1 ? esc(nameOf(allies[0])) : `${esc(teamOn(series, g, step.side))}'s picks`;
+    return list.map(r => ({ c: r.champ, kind: 'pick', type: 'Synergy', group: `Pairs well with ${withWho}`,
+      why: `${r.w}–${r.n - r.w} together`, long: `${r.w}–${r.n - r.w} together`,
+      title: `${esc(nameOf(r.champ))} has won ${r.w} of ${r.n} games alongside ${withWho}` }));
+  };
+
+  // Pick steps: the clock team's top priorities still available (meta priorities if the team
+  // has no data), skipping roles already filled.
+  const fallback = (): Rec[] => {
+    if (step?.kind !== 'pick') return [];
+    const team = teamOn(series, g, step.side);
+    const t = stats.teams[team];
+    const filled = new Set(assignRoles(stats, picks(g, step.side)));
+    const roleOf = (c: string) => (t?.pools ? teamRole(t, c) : ROLES.indexOf(mainRole(stats, c)));
+    return priority(t ?? stats.global, gone, 60).filter(p => champs.has(p.champ) && !filled.has(roleOf(p.champ))).slice(0, 4)
+      .map(p => ({ c: p.champ, kind: 'pick', type: 'Priority', group: t ? `${esc(team)} priority` : 'Meta priority · no team data',
+        why: `${p.s.picks}P · ${pct(p.s.wins, p.s.picks)} WR`, long: `${p.s.picks}P · ${p.s.bans}B · ${pct(p.s.wins, p.s.picks)} WR`,
+        title: `${t ? esc(team) : 'All teams'}: picked ${p.s.picks}, banned ${p.s.bans} in ${(t ?? stats.global).games} games; won ${p.s.wins} of ${p.s.picks}` }));
+  };
+
+  // The recommendation strip: every candidate, deduped by champion (the earlier kind is the
+  // stronger reason and keeps the chip; the other reason goes into its tooltip), then one row:
+  // the best of each kind in order (variety), then the next best of each kind by its own score.
+  const strip = () => {
+    const kinds = !step ? [] : step.kind === 'ban' ? [banRecs(), squeezeRecs(), predict()] : [predict(), combos(), fallback()];
+    const seen = new Map<string, Rec>();
+    const lists = kinds.map(list => list.filter(r => {
+      const first = seen.get(r.c);
+      if (first) first.title += ` · Also ${r.type}: ${r.title}`;
+      else seen.set(r.c, r);
+      return !first;
+    }));
+    const all = lists.flat();
+    const row: Rec[] = [];
+    for (let rank = 0; row.length < STRIP && lists.some(l => rank < l.length); rank++)
+      for (const l of lists) if (l[rank] && row.length < STRIP) row.push(l[rank]);
+    const extra = row[3]; // the fill chip dropped at ≤1440px
+    const shown = row.sort((a, b) => all.indexOf(a) - all.indexOf(b)); // grouped by kind in the row
+    const more = all.length - row.length, moreNarrow = all.length - Math.min(3, row.length);
+    if (!moreNarrow) moreOpen = false;
+    const groups = lists.filter(l => l.length).map(l => `<section><h4>${l[0].group}</h4><div>${l.map(r => chip(r, true)).join('')}</div></section>`).join('');
+    const team = step ? teamOn(series, g, step.side) : '';
+    return `<div class="strip">
+      <div class="who ${step?.side ?? ''}" title="${esc(team)}">${step ? `<small>${step.kind} for</small><b>${esc(team)}</b>` : `<small>Draft complete</small><b>Game ${series.current + 1}</b>`}</div>
+      <div class="row">${!step ? '' : shown.length ? shown.map(r => chip(r, false, r === extra)).join('')
+        : '<p class="none">No suggestions: no data for this team</p>'}</div>
+      ${moreNarrow ? `<button class="more ${more ? '' : 'narrow-only'}" data-act="more" aria-expanded="${moreOpen}"
+        title="All ${all.length} suggestions, grouped by reason">+<b class="w">${more}</b><b class="n">${moreNarrow}</b></button>` : ''}
+      <button class="lockin display ${step?.kind ?? ''}" data-act="lock" ${selected && step ? '' : 'disabled'}>${step?.kind === 'ban' ? 'Ban' : 'Lock In'}</button>
+      <button class="undo" data-act="undo" ${at ? '' : 'disabled'} title="Undo the last ban or pick">Undo</button>
+      ${moreOpen ? `<div class="recs-all">${groups}</div>` : ''}
+    </div>`;
   };
 
   // Saved-series list: one button per archived series (click = reopen it),
@@ -230,10 +297,10 @@ function render() {
   <div class="top">
     <div class="banrow blue">${bans('blue')}</div>
     <div class="title">
-      <h1 class="display">${!step ? 'Draft Complete' : step.kind === 'ban' ? 'Ban a Champion' : 'Choose Your Champion!'}</h1>
-      ${step ? `<div class="timer ${step.side}"><i style="animation-delay:-${elapsed}s"></i></div>
-      <span id="clock">${Math.max(0, Math.ceil(TURN - elapsed))}</span>
-      <p>${esc(teamOn(series, g, step.side))} · ${step.side} ${step.kind} ${step.n}</p>` : `<p>Game ${series.current + 1} locked in</p>`}
+      ${step ? `<h1 class="display turn ${step.side}">${esc(teamOn(series, g, step.side))} <span>· ${step.kind} ${step.n}</span></h1>
+      <p>${step.side} side · ${step.kind} phase ${phaseOf(at + 1) < 2 ? 1 : 2} · step ${at + 1}/${ORDER.length}</p>
+      <div class="timer ${step.side}"><i style="animation-delay:-${elapsed}s"></i></div>
+      <span id="clock">${Math.max(0, Math.ceil(TURN - elapsed))}</span>` : `<h1 class="display">Draft Complete</h1><p>Game ${series.current + 1} locked in</p>`}
     </div>
     <div class="banrow red">${bans('red')}</div>
   </div>
@@ -249,15 +316,16 @@ function render() {
       ${pools('blue')}
     </section>
     <section class="picker">
+      ${strip()}
       <div class="toolbar">
         ${TAGS.map(t => `<button class="tag ${t === tag ? 'on' : ''}" data-tag="${t}">${t}</button>`).join('')}
         <input id="search" class="search" placeholder="Search" value="${esc(search)}">
+        <button class="tag hide ${hideOut ? 'on' : ''}" data-act="hide" aria-pressed="${hideOut}"
+          title="Hide champions locked for the series (struck) and banned or picked this game (dimmed)">Hide unavailable</button>
       </div>
       <div class="grid">${[...champs].map(([k, c]) => `<button class="champ ${locked.has(k) ? 'locked' : ''} ${k === selected ? 'selected' : ''}"
-        data-champ="${k}" data-tags="${c.tags.join(' ')}" ${gone.has(k) ? 'disabled' : ''}>
+        data-champ="${k}" data-tags="${c.tags.join(' ')}" ${gone.has(k) ? `disabled title="${esc(c.name)} · ${locked.has(k) ? 'used in an earlier game, gone for the series' : 'banned or picked this game'}"` : ''}>
         <img src="${c.img}" loading="lazy" alt=""><span>${esc(c.name)}</span></button>`).join('')}</div>
-      ${predict()}${recs()}${combos()}
-      <button class="lockin display ${step?.kind ?? ''}" data-act="lock" ${selected && step ? '' : 'disabled'}>${step?.kind === 'ban' ? 'Ban' : 'Lock In'}</button>
     </section>
     <section class="team">${cards('red')}
       ${pools('red')}
@@ -275,12 +343,13 @@ function render() {
       <small>${esc(series.teams[gm.blue])} blue · ${gm.actions.length}/20</small></button>`).join('')}
     <button data-act="swap">Swap sides</button>
     <button data-act="skip" ${step?.kind === 'ban' ? '' : 'disabled'}>Skip ban</button>
-    <button data-act="undo" ${at ? '' : 'disabled'}>Undo</button>
     <span class="spacer"></span>
     ${teamSelect(0)} vs ${teamSelect(1)}
     <select data-bo aria-label="Best of">${[1, 3, 5].map(n => `<option value="${n}" ${n === series.bestOf ? 'selected' : ''}>Bo${n}</option>`).join('')}</select>
     <button data-act="reset">New series</button>
-    <span class="badge ${stats.source}">${stats.source === 'grid' ? `${(stats.sources ?? ['GRID']).join(' + ')} · ${stats.games} games · ${stats.from?.slice(0, 10)} → ${stats.to?.slice(0, 10)}` : 'Sample data'}</span>
+    ${stats.source === 'grid'
+      ? `<span class="badge" title="${stats.games} games from ${stats.from?.slice(0, 10) ?? '?'} to ${stats.to?.slice(0, 10) ?? '?'}">${(stats.sources ?? ['GRID']).map(esc).join(' + ')} · ${stats.games} games</span>`
+      : `<span class="badge sample" title="Bundled sample stats, not real match data">Sample data · ${stats.games} games</span>`}
   </div>
 
   <div class="coach">
@@ -294,8 +363,8 @@ function render() {
 
 function filter() {
   const q = key(search);
-  app.querySelectorAll<HTMLElement>('.grid .champ').forEach(b =>
-    (b.hidden = !b.dataset.champ!.includes(q) || (!!tag && !b.dataset.tags!.split(' ').includes(tag))));
+  app.querySelectorAll<HTMLButtonElement>('.grid .champ').forEach(b =>
+    (b.hidden = !b.dataset.champ!.includes(q) || (!!tag && !b.dataset.tags!.split(' ').includes(tag)) || (hideOut && b.disabled)));
 }
 
 function lock(c: string | null) {
@@ -303,6 +372,7 @@ function lock(c: string | null) {
   if (!act(series, c)) return;
   fresh = i;
   selected = null;
+  moreOpen = false;
   turnStart = Date.now();
   render();
   fresh = -1;
@@ -343,15 +413,25 @@ function intel(k: string | null) {
 
 app.addEventListener('click', e => {
   const el = (e.target as HTMLElement).closest<HTMLElement>('[data-champ],[data-act],[data-game],[data-tag],[data-load],[data-del]');
-  if (!el || (el as HTMLButtonElement).disabled) return;
+  // a click anywhere outside the strip closes the +N list (Hide unavailable re-renders nothing, so it leaves it alone)
+  if (!el) { if (moreOpen) { moreOpen = false; render(); } return; }
+  if ((el as HTMLButtonElement).disabled) return;
   const g = series.games[series.current];
   const d = el.dataset;
+  if (!el.closest('.strip') && d.act !== 'hide') moreOpen = false;
   if (d.champ) { focus = d.champ; if (!unavailable(series).has(d.champ)) selected = d.champ; }
   else if (d.tag) tag = tag === d.tag ? '' : d.tag;
   else if (d.game) { series.current = +d.game; selected = null; turnStart = Date.now(); }
+  else if (d.act === 'hide') { // grid-only change: no re-render, keeps scroll and focus
+    hideOut = !hideOut;
+    el.classList.toggle('on', hideOut);
+    el.setAttribute('aria-pressed', String(hideOut));
+    return filter();
+  }
+  else if (d.act === 'more') moreOpen = !moreOpen;
   else if (d.act === 'lock') return lock(selected);
   else if (d.act === 'skip') return lock(null);
-  else if (d.act === 'undo') { g.actions.pop(); selected = null; turnStart = Date.now(); }
+  else if (d.act === 'undo') { g.actions.pop(); selected = null; moreOpen = false; turnStart = Date.now(); }
   else if (d.act === 'swap') g.blue = (1 - g.blue) as 0 | 1;
   else if (d.act === 'reset') {
     if (!confirm('Save this series and start a new one?')) return;
@@ -409,6 +489,7 @@ app.addEventListener('dblclick', e => {
 
 document.addEventListener('keydown', e => {
   if (e.key === 'Enter' && selected && (e.target as HTMLElement).tagName !== 'INPUT') lock(selected);
+  else if (e.key === 'Escape' && moreOpen) { moreOpen = false; render(); }
 });
 
 app.addEventListener('change', e => {

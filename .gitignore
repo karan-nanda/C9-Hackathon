@@ -10,3 +10,6 @@ stl-hackathon-2026-grid-starter/
 *.duckdb
 # derived from GRID data
 public/grid-stats.json
+# design reference screenshots: Riot client art + licensed-data numbers, local only
+.claude/design/**/*.png
+.claude/design/*.png
