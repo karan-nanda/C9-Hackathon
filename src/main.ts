@@ -1,5 +1,5 @@
 import './style.css';
-import { ORDER, type Series, type Side, act, fearlessLocked, newGame, newSeries, picks, teamOn, unavailable } from './draft.ts';
+import { ORDER, type Game, type Series, type Side, act, fearlessLocked, firstSide, newGame, order, newSeries, picks, teamOn, unavailable } from './draft.ts';
 import { PHASES, ROLES, type Stats, type TeamStats, assignRoles, bestWith, key, laneMatchups, mainRole, phaseOf, predictNext, priority, synergyPicks } from './stats.ts';
 
 type Champ = { name: string; img: string; splash: string; tags: string[] };
@@ -42,8 +42,8 @@ const chip = (r: Rec, long = false, extra = false) =>
   `<button class="rec rec-${r.kind}${r.squeeze ? ' squeeze' : ''}${r.c === selected ? ' on' : ''}${extra ? ' extra' : ''}" data-champ="${r.c}" title="${r.title}">
     ${img(r.c)}<span><i class="kind">${r.type}</i><b>${esc(nameOf(r.c))}</b><small>${long ? r.long : r.why}</small></span></button>`;
 const STRIP = 3; // chips in the strip row: 3 is what fits with full labels ("Ban their best") next to Ban/Undo; the rest go in +N
-const slots = (side: Side, kind: 'ban' | 'pick') =>
-  ORDER.map((s, i) => [s, i] as const).filter(([s]) => s.side === side && s.kind === kind);
+const slots = (g: Game, side: Side, kind: 'ban' | 'pick') =>
+  order(g).map((s, i) => [s, i] as const).filter(([s]) => s.side === side && s.kind === kind);
 
 async function load() {
   const [ver] = await (await fetch(`${DD}/api/versions.json`)).json();
@@ -67,7 +67,7 @@ function render() {
   localStorage.setItem(HIST, JSON.stringify(history)); // persist history on every render, like the series
   const g = series.games[series.current];
   const at = g.actions.length;
-  const step = ORDER[at];
+  const step = order(g)[at];
   const gone = unavailable(series);
   const locked = fearlessLocked(series);
   if (selected && gone.has(selected)) selected = null;
@@ -76,13 +76,13 @@ function render() {
   const shown = (i: number) => g.actions[i] ?? (i === at ? selected : null);
   const state = (i: number) => [i === at && 'active', i < at && 'done', i === fresh && 'fresh'].filter(Boolean).join(' ');
 
-  const bans = (side: Side) => slots(side, 'ban')
+  const bans = (side: Side) => slots(g, side, 'ban')
     .map(([, i]) => `<div class="ban ${state(i)}">${img(shown(i))}</div>`).join('');
 
   const cards = (side: Side) => {
     // who plays each pick: fit the picks so far (incl. the previewed one) to roles, then to the lineup
     const roster = stats.teams[teamOn(series, g, side)]?.roster;
-    const pickSlots = slots(side, 'pick');
+    const pickSlots = slots(g, side, 'pick');
     const filled = pickSlots.map(([, i]) => shown(i)).filter((c): c is string => !!c);
     const roles = assignRoles(stats, filled); // picks fill slots in order, so filled is a prefix
     const free = [0, 1, 2, 3, 4].filter(r => !roles.includes(r)); // unpicked players, in role order
@@ -199,21 +199,22 @@ function render() {
       });
   };
 
-  // Likely next action for the team on the clock, from its habits in this phase on this side.
+  // Likely next action for the team on the clock, from its habits in this phase from this draft position.
   const predict = (): Rec[] => {
     if (!step) return [];
     const team = teamOn(series, g, step.side);
     const t = stats.teams[team];
     if (!t?.phases) return [];
-    const side = step.side === 'red' ? 1 : 0;
+    const side = step.side === firstSide(g) ? 0 : 1;
+    const pos = side ? 'second-pick' : 'first-pick';
     const filled = new Set(assignRoles(stats, picks(g, step.side)));
     const list = predictNext(t, side, at + 1, c => gone.has(c) || !champs.has(c) ||
       (step.kind === 'pick' && filled.has(teamRole(t, c))), 4); // a pick for a role they already have is unlikely
     const did = step.kind === 'ban' ? 'banned' : 'picked';
     const games = t.sideGames?.[side] ?? 0;
-    return list.map(p => ({ c: p.champ, kind: step.kind, type: `Likely ${step.kind}`, group: `Likely ${step.kind} · ${esc(team)} · ${step.side} side`,
-      why: `${p.n} of ${games} games`, long: `${did} in ${p.n} of ${games} ${step.side}-side games`,
-      title: `In ${games} games on ${step.side} side, ${esc(team)} ${did} ${esc(nameOf(p.champ))} in their ${PHASES[phaseOf(at + 1)]} ${p.n} times` }));
+    return list.map(p => ({ c: p.champ, kind: step.kind, type: `Likely ${step.kind}`, group: `Likely ${step.kind} · ${esc(team)} · ${pos}`,
+      why: `${p.n} of ${games} games`, long: `${did} in ${p.n} of ${games} ${pos} games`,
+      title: `In ${games} ${pos} games, ${esc(team)} ${did} ${esc(nameOf(p.champ))} in their ${PHASES[phaseOf(at + 1)]} ${p.n} times` }));
   };
 
   // Pick steps: champions that have won most alongside the clock team's picks so far.
@@ -298,7 +299,7 @@ function render() {
     <div class="banrow blue">${bans('blue')}</div>
     <div class="title">
       ${step ? `<h1 class="display turn ${step.side}">${esc(teamOn(series, g, step.side))} <span>· ${step.kind} ${step.n}</span></h1>
-      <p>${step.side} side · ${step.kind} phase ${phaseOf(at + 1) < 2 ? 1 : 2} · step ${at + 1}/${ORDER.length}</p>
+      <p>${step.side} side · ${step.side === firstSide(g) ? 'first' : 'second'} pick · ${step.kind} phase ${phaseOf(at + 1) < 2 ? 1 : 2} · step ${at + 1}/${ORDER.length}</p>
       <div class="timer ${step.side}"><i style="animation-delay:-${elapsed}s"></i></div>
       <span id="clock">${Math.max(0, Math.ceil(TURN - elapsed))}</span>` : `<h1 class="display">Draft Complete</h1><p>Game ${series.current + 1} locked in</p>`}
     </div>
@@ -340,8 +341,9 @@ function render() {
 
   <div class="bar">
     ${series.games.map((gm, i) => `<button class="gtab ${i === series.current ? 'on' : ''}" data-game="${i}">Game ${i + 1}
-      <small>${esc(series.teams[gm.blue])} blue · ${gm.actions.length}/20</small></button>`).join('')}
-    <button data-act="swap">Swap sides</button>
+      <small>${esc(series.teams[gm.blue])} blue${firstSide(gm) === 'red' ? ' · red 1st pick' : ''} · ${gm.actions.length}/20</small></button>`).join('')}
+    <button data-act="swap" title="Swap which team is on blue side; first pick stays with its team">Swap sides</button>
+    <button data-act="first" ${at ? 'disabled title="Undo to the start of the draft to change first pick"' : 'title="Give first pick to the other team; sides stay"'}>Swap first pick</button>
     <button data-act="skip" ${step?.kind === 'ban' ? '' : 'disabled'}>Skip ban</button>
     <span class="spacer"></span>
     ${teamSelect(0)} vs ${teamSelect(1)}
@@ -382,7 +384,7 @@ function lock(c: string | null) {
 function intel(k: string | null) {
   if (!k) return '<p class="hint">Hover or select a champion to see pick/ban rates and lane counters.</p>';
   const g = series.games[series.current];
-  const mySide = ORDER[g.actions.length]?.side ?? 'blue';
+  const mySide = order(g)[g.actions.length]?.side ?? 'blue';
   const enemy = picks(g, mySide === 'blue' ? 'red' : 'blue');
   const allies = picks(g, mySide).filter(c => c !== k);
   const s = stats.global.champs[k];
@@ -432,7 +434,8 @@ app.addEventListener('click', e => {
   else if (d.act === 'lock') return lock(selected);
   else if (d.act === 'skip') return lock(null);
   else if (d.act === 'undo') { g.actions.pop(); selected = null; moreOpen = false; turnStart = Date.now(); }
-  else if (d.act === 'swap') g.blue = (1 - g.blue) as 0 | 1;
+  else if (d.act === 'swap') { g.first ??= g.blue; g.blue = (1 - g.blue) as 0 | 1; }
+  else if (d.act === 'first') g.first = (1 - (g.first ?? g.blue)) as 0 | 1;
   else if (d.act === 'reset') {
     if (!confirm('Save this series and start a new one?')) return;
     archive();

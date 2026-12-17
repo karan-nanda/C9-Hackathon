@@ -8,8 +8,8 @@ export type TeamStats = {
   // Champions this team played in each role (index = ROLES): pools[r][champ] = [games, wins].
   // Paired with roster[r] it gives each player's comfort pool.
   pools?: Record<string, [number, number]>[];
-  // Draft habits: phases[side][phase][champ] = times this team took that action in that phase,
-  // side 0 = blue, 1 = red; phase = PHASES index. sideGames[side] = games played on that side.
+  // Draft habits: phases[pos][phase][champ] = times this team took that action in that phase,
+  // pos 0 = drafted first, 1 = second (not map side: red can have first pick). sideGames[pos] = games from that position.
   phases?: Record<string, number>[][];
   sideGames?: [number, number];
 };
@@ -34,7 +34,7 @@ export const PHASES = ['first bans', 'first picks', 'second bans', 'second picks
 export const phaseOf = (seq: number) => (seq <= 6 ? 0 : seq <= 12 ? 1 : seq <= 16 ? 2 : 3);
 
 // What a team usually does at this point of the draft: its picks/bans in the same phase on the
-// same side, among champions still available (and, for picks, roles it hasn't filled).
+// same draft position, among champions still available (and, for picks, roles it hasn't filled).
 // share = this champion's part of the remaining candidates; n = times taken there.
 export function predictNext(t: TeamStats, side: 0 | 1, seq: number, skip: (c: string) => boolean, max = 4) {
   const counts = t.phases?.[side]?.[phaseOf(seq)] ?? {};

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { ORDER, act, newSeries, picks, unavailable } from '../src/draft.ts';
+import { ORDER, act, firstSide, newSeries, picks, unavailable } from '../src/draft.ts';
 import { assignRoles, bestWith, synergyPicks, laneMatchups, mainRole, predictNext, priority } from '../src/stats.ts';
 import { aggregate, laneOrder, teamName } from './ingest-grid.ts';
 import { toState } from './leaguepedia.ts';
@@ -18,6 +18,12 @@ for (const c of champs.slice(1)) assert.equal(act(s, c), true);
 assert.equal(act(s, 'x'), false); // draft full
 assert.equal(picks(s.games[0]).length, 10);
 assert.deepEqual(picks(s.games[0], 'blue'), ['p1', 'p4', 'p5', 'p8', 'p9']);
+// first pick is separate from side: with red first, red takes the first-pick slots
+const rf = newSeries(1, ['A', 'B']);
+rf.games[0].first = 1;
+assert.equal(firstSide(rf.games[0]), 'red');
+for (let i = 1; i <= 20; i++) act(rf, 'p' + i);
+assert.deepEqual(picks(rf.games[0], 'red'), ['p7', 'p10', 'p11', 'p18', 'p19']);
 s.current = 1;
 assert.equal(act(s, 'p1'), false); // fearless locked
 assert.equal(act(s, 'b2'), true); // banned last game, fine
@@ -99,6 +105,11 @@ const habit = aggregate(['Azir', 'Azir', 'Orianna'].map((first, i) => ({ games: 
 assert.deepEqual(habit.teams.A.sideGames, [3, 0]);
 assert.deepEqual(habit.teams.A.phases![0][1], { azir: 2, vi: 3, orianna: 1 });
 assert.deepEqual(habit.teams.Z.phases![1][1], { jax: 3 });
+// red side drafting first counts as draft position 0
+const redFirst = aggregate([{ games: [{ teams: [{ id: 'a', name: 'A', side: 'blue', won: true }, { id: 'z', name: 'Z', side: 'red', won: false }],
+  draftActions: [{ type: 'ban', drafter: { id: 'z' }, draftable: { name: 'Azir' }, sequenceNumber: 1 }] }] }]);
+assert.deepEqual([redFirst.teams.Z.sideGames, redFirst.teams.A.sideGames], [[1, 0], [0, 1]]);
+assert.deepEqual(redFirst.teams.Z.phases![0][0], { azir: 1 });
 assert.deepEqual(predictNext(habit.teams.A, 0, 7, c => c === 'vi').map(p => [p.champ, p.share]), [['azir', 2 / 3], ['orianna', 1 / 3]]);
 assert.deepEqual(habit.synergy!.azir.vi, [2, 2]);
 assert.equal(habit.synergy!.orianna, undefined); // 1 game together: dropped as noise

@@ -35,12 +35,16 @@ export function aggregate(seriesStates: any[], since = ''): Stats {
       out.from = !out.from || g.startedAt < out.from ? g.startedAt : out.from;
       out.to = !out.to || g.startedAt > out.to ? g.startedAt : out.to;
     }
+    // Draft position (0 = drafted first, 1 = second): independent of map side, red can pick first.
+    const firstId = g.draftActions?.length ? g.draftActions.find((a: any) => Number(a.sequenceNumber) === 1)?.drafter?.id
+      ?? sides.find((t: any) => t.side === 'blue')?.id : undefined; // no step 1 recorded: assume blue
+    const pos = (t: any) => (t.id === firstId ? 0 : 1);
     const picked: Record<string, string[]> = {};
     for (const t of sides) {
       const ts = (byId[t.id] ??= { games: 0, champs: {} });
       ts.games++;
       if (ss.league) ts.league = ss.league;
-      if (t.side === 'blue' || t.side === 'red') (ts.sideGames ??= [0, 0])[t.side === 'red' ? 1 : 0]++;
+      if (firstId) (ts.sideGames ??= [0, 0])[pos(t)]++;
       if (t.lanePlayers?.length === 5) (recent[t.id] ??= []).push([g.startedAt ?? '', t.lanePlayers.map((p: string) => p.trim())]);
       names[t.id] = teamName(t.name);
       picked[t.id] = [];
@@ -61,8 +65,8 @@ export function aggregate(seriesStates: any[], since = ''): Stats {
       }
       if (a.type !== 'ban') picked[t.id].push(c);
       const seq = Number(a.sequenceNumber);
-      if ((t.side === 'blue' || t.side === 'red') && seq >= 1 && seq <= 20) {
-        const ph = (byId[t.id].phases ??= [[{}, {}, {}, {}], [{}, {}, {}, {}]])[t.side === 'red' ? 1 : 0][phaseOf(seq)];
+      if (firstId && seq >= 1 && seq <= 20) {
+        const ph = (byId[t.id].phases ??= [[{}, {}, {}, {}], [{}, {}, {}, {}]])[pos(t)][phaseOf(seq)];
         ph[c] = (ph[c] ?? 0) + 1;
       }
     }
