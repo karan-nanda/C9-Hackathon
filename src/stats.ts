@@ -21,6 +21,8 @@ export type Stats = {
   from?: string; // earliest / latest game start in the data
   to?: string;
   global: TeamStats;
+  recent?: TeamStats & { from: string }; // global stats over the last ~60 days of data
+  recentByLeague?: Record<string, TeamStats & { from: string }>; // same, per league
   teams: Record<string, TeamStats>;
   // matchups[a][b] = [games where a faced b, wins for a's side]
   matchups: Record<string, Record<string, [number, number]>>;
@@ -28,6 +30,35 @@ export type Stats = {
   lanes?: Record<string, Record<string, [number, number]>>; // like matchups, same-lane opponents only
   synergy?: Record<string, Record<string, [number, number]>>; // same-team pairs: [games together, wins]
 };
+
+// The meta to judge a draft by: the teams' own league's recent games when both share one and
+// that league's data is current (window within 45 days of the newest), else all leagues' recent
+// games, else everything.
+export function metaFor(st: Stats, a?: string, b?: string): TeamStats & { from?: string } {
+  const own = a && a === b ? st.recentByLeague?.[a] : undefined;
+  const fresh = own && (!st.recent || Date.parse(own.from) >= Date.parse(st.recent.from) - 45 * 864e5);
+  return (fresh && own) || st.recent || st.global;
+}
+
+// Meta bans: what is banned most in the meta `g` (see metaFor).
+export function metaBans(g: TeamStats, skip: (c: string) => boolean, max = 4) {
+  return Object.entries(g.champs).filter(([c, s]) => !skip(c) && s.bans / g.games >= 0.1)
+    .sort(([, a], [, b]) => b.bans - a.bans).slice(0, max)
+    .map(([champ, s]) => ({ champ, s, rate: s.bans / g.games }));
+}
+
+// Sleeper bans: winning a lot right now but rarely banned. Win rate smoothed toward 50% (+5/+5);
+// plus how far the enemy's own record on it (2+ games, smoothed +2/+2) sits above 50%.
+export function sleeperBans(g: TeamStats, enemy: TeamStats | undefined, skip: (c: string) => boolean, max = 4) {
+  return Object.entries(g.champs)
+    .filter(([c, s]) => !skip(c) && s.picks >= 15 && s.bans / g.games < 0.2)
+    .map(([champ, s]) => {
+      const e = enemy?.champs[champ];
+      const edge = e && e.picks >= 2 ? (e.wins + 2) / (e.picks + 4) - 0.5 : 0;
+      return { champ, s, e: edge > 0 ? e : undefined, wr: (s.wins + 5) / (s.picks + 10) + Math.max(0, edge) };
+    })
+    .filter(x => x.wr > 0.55).sort((a, b) => b.wr - a.wr).slice(0, max);
+}
 
 // Draft phases by sequence number (1-20): first bans, first picks, second bans, second picks.
 export const PHASES = ['first bans', 'first picks', 'second bans', 'second picks'];

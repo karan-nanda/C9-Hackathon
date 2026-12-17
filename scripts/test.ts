@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { ORDER, act, firstSide, newSeries, picks, unavailable } from '../src/draft.ts';
-import { assignRoles, bestWith, synergyPicks, laneMatchups, mainRole, predictNext, priority } from '../src/stats.ts';
+import { assignRoles, bestWith, synergyPicks, laneMatchups, mainRole, metaBans, metaFor, predictNext, priority, sleeperBans } from '../src/stats.ts';
 import { aggregate, laneOrder, teamName } from './ingest-grid.ts';
 import { toState } from './leaguepedia.ts';
 
@@ -117,5 +117,22 @@ assert.deepEqual(bestWith(habit, 'vi', 2).map(r => r.champ), ['azir']);
 const syn = { ...habit, synergy: { xayah: { rakan: [10, 8], nautilus: [10, 4] as [number, number] }, ezreal: { rakan: [4, 3] as [number, number] } } } as any;
 assert.deepEqual(synergyPicks(syn, ['xayah', 'ezreal'], () => false).map(r => [r.champ, r.n, r.w]), [['rakan', 14, 11]]); // summed over allies; Nautilus 4-6 dropped
 assert.deepEqual(synergyPicks(syn, ['xayah'], c => c === 'rakan'), []);
+
+// meta bans from the recent window; sleepers: strong + rarely banned, enemy-played first
+{
+  const ch = (picks: number, wins: number, bans: number) => ({ picks, wins, bans, early: 0 });
+  const st: any = { global: { games: 100, champs: { old: ch(0, 0, 90) } }, recent: { games: 100, from: '', champs: {
+    cass: ch(40, 30, 76), noc: ch(50, 28, 55), gone: ch(10, 5, 60), ren: ch(45, 27, 2), leona: ch(18, 13, 6), meh: ch(40, 20, 1) } } };
+  assert.equal(metaFor(st, 'LCK', 'LCK'), st.recent); // no per-league data: overall recent
+  st.recent.from = '2026-08-14';
+  st.recentByLeague = { LCK: { games: 1, from: '2026-07-15', champs: {} }, LEC: { games: 1, from: '2026-04-08', champs: {} } };
+  assert.equal(metaFor(st, 'LCK', 'LCK'), st.recentByLeague.LCK);
+  assert.equal(metaFor(st, 'LEC', 'LEC'), st.recent); // LEC data months old: overall recent instead
+  assert.equal(metaFor(st, 'LCK', 'LPL'), st.recent); // cross-league: overall
+  assert.deepEqual(metaBans(st.recent, c => c === 'gone').map(x => x.champ), ['cass', 'noc']);
+  assert.deepEqual(sleeperBans(st.recent, undefined, () => false).map(x => x.champ), ['leona', 'ren']);
+  const enemy: any = { games: 30, champs: { ren: ch(4, 4, 0) } };
+  assert.deepEqual(sleeperBans(st.recent, enemy, () => false).map(x => x.champ), ['ren', 'leona']);
+}
 
 console.log('all tests passed');

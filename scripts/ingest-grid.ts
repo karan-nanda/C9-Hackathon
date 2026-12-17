@@ -208,6 +208,7 @@ function readSeries(file: string) {
   }
 }
 
+const RECENT_DAYS = 60;
 const arg = (name: string) => process.argv.find(a => a.startsWith(`--${name}=`))?.split('=')[1];
 if (process.argv[1]?.endsWith('ingest-grid.ts')) {
   const dir = arg('data') ?? process.env.STL_DATA_DIR ?? '../stl-hackathon-2026-grid-starter';
@@ -231,6 +232,19 @@ if (process.argv[1]?.endsWith('ingest-grid.ts')) {
   states.sort((a, b) => start(a).localeCompare(start(b)));
   const stats = aggregate(states, since);
   stats.sources = ['GRID', 'Leaguepedia'];
+  // The current meta: the last RECENT_DAYS of data (whole-season averages bury the current patch's bans),
+  // overall and per league, each league's window ending at its own last game.
+  const recent = (sts: any[], to?: string) => {
+    if (!to) return undefined;
+    const cut = new Date(Date.parse(to) - RECENT_DAYS * 864e5).toISOString();
+    return { ...aggregate(sts, cut > since ? cut : since).global, from: cut };
+  };
+  stats.recent = recent(states, stats.to);
+  const leagues = new Set(Object.values(stats.teams).map(t => t.league).filter((l): l is string => !!l));
+  stats.recentByLeague = Object.fromEntries([...leagues].map(l => {
+    const ls = states.filter(s => s.league === l);
+    return [l, recent(ls, aggregate(ls, since).to)!];
+  }).filter(([, r]) => r));
   // Leaguepedia knows LPL/LCK lineups directly; it overrides the inferred (and older) GRID LCK ones.
   for (const [team, roster] of Object.entries(await fetchRosters(process.argv.includes('--refresh'))))
     if (stats.teams[teamName(team)] && roster.every(Boolean)) stats.teams[teamName(team)].roster = roster;

@@ -1,6 +1,6 @@
 import './style.css';
 import { ORDER, type Game, type Series, type Side, act, fearlessLocked, firstSide, newGame, order, newSeries, picks, teamOn, unavailable } from './draft.ts';
-import { PHASES, ROLES, type Stats, type TeamStats, assignRoles, bestWith, key, laneMatchups, mainRole, phaseOf, predictNext, priority, synergyPicks } from './stats.ts';
+import { PHASES, ROLES, type Stats, type TeamStats, assignRoles, bestWith, key, laneMatchups, mainRole, metaBans, metaFor, phaseOf, predictNext, priority, sleeperBans, synergyPicks } from './stats.ts';
 
 type Champ = { name: string; img: string; splash: string; tags: string[] };
 const DD = 'https://ddragon.leagueoflegends.com';
@@ -199,6 +199,29 @@ function render() {
       });
   };
 
+  // Meta + sleeper bans (ban steps): from the recent window, so they follow the current patch,
+  // and recomputed every render, so each ban moves the next one up. Skips roles the enemy filled.
+  const [la, lb] = series.teams.map(n => stats.teams[n]?.league);
+  const meta = metaFor(stats, la, lb);
+  const recent = (meta.from ? `${la && la === lb ? `${la} ` : ''}since ${meta.from.slice(0, 10)}` : 'all games');
+  const banSkip = () => {
+    const filled = new Set(assignRoles(stats, picks(g, enemyOf(step!.side))));
+    return (c: string) => gone.has(c) || !champs.has(c) || filled.has(ROLES.indexOf(mainRole(stats, c)));
+  };
+  const metaRecs = (): Rec[] => step?.kind !== 'ban' ? [] : metaBans(meta, banSkip(), 4).map(({ champ: c, s, rate }) => ({
+    c, kind: 'ban', type: 'Meta ban', group: `Meta bans · ${recent}`,
+    why: `banned ${pct(s.bans, s.bans / rate)}`, long: `banned in ${pct(s.bans, s.bans / rate)} of recent games · ${pct(s.wins, s.picks)} WR`,
+    title: `${esc(nameOf(c))}: banned ${s.bans}×, picked ${s.picks}× (won ${s.wins}) in ${Math.round(s.bans / rate)} games ${recent}` }));
+  const sleeperRecs = (): Rec[] => {
+    if (step?.kind !== 'ban') return [];
+    const team = teamOn(series, g, enemyOf(step.side));
+    return sleeperBans(meta, stats.teams[team], banSkip(), 4).map(({ champ: c, s, e }) => ({
+      c, kind: 'ban', type: 'Sleeper', group: `Sleepers · winning, rarely banned · ${recent}`,
+      why: e ? `${esc(team)} ${e.wins}-${e.picks - e.wins}` : `${pct(s.wins, s.picks)} WR`,
+      long: `${pct(s.wins, s.picks)} WR in ${s.picks} recent games${e ? ` · ${esc(team)} ${e.wins}-${e.picks - e.wins}` : ''}`,
+      title: `${esc(nameOf(c))} won ${s.wins} of ${s.picks} games ${recent} but was banned only ${s.bans}×${e ? `; ${esc(team)} is ${e.wins}-${e.picks - e.wins} on it` : ''}` }));
+  };
+
   // Likely next action for the team on the clock, from its habits in this phase from this draft position.
   const predict = (): Rec[] => {
     if (!step) return [];
@@ -249,7 +272,10 @@ function render() {
   // stronger reason and keeps the chip; the other reason goes into its tooltip), then one row:
   // the best of each kind in order (variety), then the next best of each kind by its own score.
   const strip = () => {
-    const kinds = !step ? [] : step.kind === 'ban' ? [banRecs(), squeezeRecs(), predict()] : [predict(), combos(), fallback()];
+    // first bans: the meta leads; second bans: target the enemy's open roles first
+    const kinds = !step ? [] : step.kind === 'pick' ? [predict(), combos(), fallback()]
+      : phaseOf(at + 1) === 0 ? [metaRecs(), banRecs(), sleeperRecs(), squeezeRecs(), predict()]
+      : [banRecs(), squeezeRecs(), metaRecs(), sleeperRecs(), predict()];
     const seen = new Map<string, Rec>();
     const lists = kinds.map(list => list.filter(r => {
       const first = seen.get(r.c);
@@ -376,8 +402,11 @@ function lock(c: string | null) {
   selected = null;
   moreOpen = false;
   turnStart = Date.now();
+  const searched = !!search;
+  search = ''; // the last search is spent: clear it so the next champion can be typed straight away
   render();
   fresh = -1;
+  if (searched) app.querySelector<HTMLInputElement>('#search')?.focus();
 }
 
 // Champion intel: rates, lane counters, and record vs the enemy's current picks.
