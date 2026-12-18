@@ -22,7 +22,7 @@ button:disabled { opacity: .4; }
 /* ── top: bans + title + timer ── */
 .top { display: grid; grid-template-columns: 1fr auto 1fr; align-items: start; gap: 16px; }
 .banrow { display: flex; gap: 6px; }
-.banrow.red { justify-content: flex-end; }
+.banrow.red { flex-direction: row-reverse; } /* red bans fill from the right edge inward, mirroring blue */
 .ban { width: 40px; height: 40px; border: 1px solid var(--goldDim); background: #0a0f14; position: relative; overflow: hidden; }
 .ban img { width: 100%; height: 100%; display: block; }
 /* a ban slot's position already says "ban": grayscale only, no strike (strike = Fearless, gone for the series) */

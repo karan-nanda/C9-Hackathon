@@ -94,7 +94,10 @@ function render() {
     const filled = pickSlots.map(([, i]) => shown(i)).filter((c): c is string => !!c);
     const roles = assignRoles(stats, filled); // picks fill slots in order, so filled is a prefix
     const free = [0, 1, 2, 3, 4].filter(r => !roles.includes(r)); // unpicked players, in role order
-    return `<h2>${esc(teamOn(series, g, side))}${roster ? `<small>${roster.map(esc).join(' · ')}</small>` : ''}</h2>` + pickSlots.map(([s, i], n) => {
+    // once the draft is done, show the picks in role order (top, jungle, mid, bot, support)
+    const slotsShown = pickSlots.map((x, n) => [x, n] as const);
+    if (!step) slotsShown.sort((a, b) => roles[a[1]] - roles[b[1]]);
+    return `<h2>${esc(teamOn(series, g, side))}${roster ? `<small>${roster.map(esc).join(' · ')}</small>` : ''}</h2>` + slotsShown.map(([[s, i], n]) => {
     const c = shown(i);
     const player = roster?.[c ? roles[n] : free[n - filled.length]];
     const splash = i < at && c && champs.get(c) ? `--splash:url('${champs.get(c)!.splash}');` : '';
