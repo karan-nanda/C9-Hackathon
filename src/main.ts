@@ -213,12 +213,14 @@ function render() {
   // Meta bans (ban steps): from the recent window, so they follow the current patch,
   // and recomputed every render, so each ban moves the next one up. Skips roles the enemy filled.
   const { m: meta, label: recent } = curMeta();
+  // Pick steps reuse it: a high-ban champion left open is a high-priority pick (skips your own filled roles).
   const banSkip = () => {
-    const filled = new Set(assignRoles(stats, picks(g, enemyOf(step!.side))));
+    const filled = new Set(assignRoles(stats, picks(g, step!.kind === 'pick' ? step!.side : enemyOf(step!.side))));
     return (c: string) => gone.has(c) || !champs.has(c) || filled.has(ROLES.indexOf(mainRole(stats, c)));
   };
-  const metaRecs = (): Rec[] => step?.kind !== 'ban' ? [] : metaBans(meta, banSkip(), 4).map(({ champ: c, s, rate }) => ({
-    c, kind: 'ban', type: 'Meta ban', group: `Meta bans · ${recent}`,
+  const metaRecs = (): Rec[] => !step ? [] : metaBans(meta, banSkip(), 4).map(({ champ: c, s, rate }) => ({
+    c, kind: step.kind, type: step.kind === 'pick' ? 'Open meta pick' : 'Meta ban',
+    group: step.kind === 'pick' ? `Open meta picks · usually banned · ${recent}` : `Meta bans · ${recent}`,
     why: `banned ${pct(s.bans, s.bans / rate)}`, long: `banned in ${pct(s.bans, s.bans / rate)} of recent games · ${pct(s.wins, s.picks)} WR`,
     title: `${esc(nameOf(c))}: banned ${s.bans}×, picked ${s.picks}× (won ${s.wins}) in ${Math.round(s.bans / rate)} games ${recent}` }));
 
@@ -292,7 +294,7 @@ function render() {
   // the best of each kind in order (variety), then the next best of each kind by its own score.
   const strip = () => {
     // first bans: the meta leads; second bans: target the enemy's open roles first
-    const kinds = !step ? [] : step.kind === 'pick' ? [predict(), pairRecs(false), combos(), fallback()]
+    const kinds = !step ? [] : step.kind === 'pick' ? [metaRecs(), predict(), pairRecs(false), combos(), fallback()]
       : phaseOf(at + 1) === 0 ? [metaRecs(), banRecs(), squeezeRecs(), predict()]
       : [banRecs(), pairRecs(true), squeezeRecs(), metaRecs(), predict()];
     const seen = new Map<string, Rec>();
