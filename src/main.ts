@@ -394,6 +394,7 @@ function render() {
     ${teamSelect(0)} vs ${teamSelect(1)}
     <select data-bo aria-label="Best of">${[1, 3, 5].map(n => `<option value="${n}" ${n === series.bestOf ? 'selected' : ''}>Bo${n}</option>`).join('')}</select>
     <button data-act="reset">New series</button>
+    <a class="prep-link" href="./prep.html" target="fearless-prep" title="Draft prep sheet: one row of cards per game, live from this series; export to Excel">Prep sheet ↗</a>
     ${stats.source === 'grid'
       ? `<span class="badge" title="${stats.games} games from ${stats.from?.slice(0, 10) ?? '?'} to ${stats.to?.slice(0, 10) ?? '?'}">${(stats.sources ?? ['GRID']).map(esc).join(' + ')} · ${stats.games} games</span>`
       : `<span class="badge sample" title="Bundled sample stats, not real match data">Sample data · ${stats.games} games</span>`}
