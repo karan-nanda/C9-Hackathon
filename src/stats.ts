@@ -29,14 +29,15 @@ export type Stats = {
   roles?: Record<string, number[]>; // games played in each of ROLES
   lanes?: Record<string, Record<string, [number, number]>>; // like matchups, same-lane opponents only
   synergy?: Record<string, Record<string, [number, number]>>; // same-team pairs: [games together, wins]
+  duos?: Record<string, Record<string, [number, number]>>; // like synergy, lane partners only (see LINKS)
 };
 
-// The meta to judge a draft by: the teams' own league's recent games when both share one and
-// that league's data is current (window within 45 days of the newest), else all leagues' recent
-// games, else everything.
+// The meta to judge a draft by: the teams' own league's recent games when both share one, that
+// league's data is current (window within 45 days of the newest) and big enough (100+ games),
+// else all leagues' recent games, else everything.
 export function metaFor(st: Stats, a?: string, b?: string): TeamStats & { from?: string } {
   const own = a && a === b ? st.recentByLeague?.[a] : undefined;
-  const fresh = own && (!st.recent || Date.parse(own.from) >= Date.parse(st.recent.from) - 45 * 864e5);
+  const fresh = own && own.games >= 100 && (!st.recent || Date.parse(own.from) >= Date.parse(st.recent.from) - 45 * 864e5);
   return (fresh && own) || st.recent || st.global;
 }
 
@@ -45,19 +46,6 @@ export function metaBans(g: TeamStats, skip: (c: string) => boolean, max = 4) {
   return Object.entries(g.champs).filter(([c, s]) => !skip(c) && s.bans / g.games >= 0.1)
     .sort(([, a], [, b]) => b.bans - a.bans).slice(0, max)
     .map(([champ, s]) => ({ champ, s, rate: s.bans / g.games }));
-}
-
-// Sleeper bans: winning a lot right now but rarely banned. Win rate smoothed toward 50% (+5/+5);
-// plus how far the enemy's own record on it (2+ games, smoothed +2/+2) sits above 50%.
-export function sleeperBans(g: TeamStats, enemy: TeamStats | undefined, skip: (c: string) => boolean, max = 4) {
-  return Object.entries(g.champs)
-    .filter(([c, s]) => !skip(c) && s.picks >= 15 && s.bans / g.games < 0.2)
-    .map(([champ, s]) => {
-      const e = enemy?.champs[champ];
-      const edge = e && e.picks >= 2 ? (e.wins + 2) / (e.picks + 4) - 0.5 : 0;
-      return { champ, s, e: edge > 0 ? e : undefined, wr: (s.wins + 5) / (s.picks + 10) + Math.max(0, edge) };
-    })
-    .filter(x => x.wr > 0.55).sort((a, b) => b.wr - a.wr).slice(0, max);
 }
 
 // Draft phases by sequence number (1-20): first bans, first picks, second bans, second picks.
@@ -74,27 +62,63 @@ export function predictNext(t: TeamStats, side: 0 | 1, seq: number, skip: (c: st
   return cand.sort((a, b) => b[1] - a[1]).slice(0, max).map(([champ, n]) => ({ champ, n, share: n / total }));
 }
 
-// Picks that have won most alongside a team's current picks: games/wins summed over each
-// ally pairing, win rate pulled toward 50% (+2/+2), at least `min` games together.
-export function synergyPicks(st: Stats, allies: string[], skip: (c: string) => boolean, min = 3, max = 3) {
-  const tot: Record<string, { n: number; w: number }> = {};
-  for (const a of allies) for (const [c, [n, w]] of Object.entries(st.synergy?.[a] ?? {})) {
+// Roles that play off each other, by ROLES index: top-jungle, jungle-mid, bot-support.
+export const LINKS = [[1], [0, 2], [1], [4], [3]];
+
+type Rec2 = { champ: string; n: number; w: number; e: number }; // e = this record's share of the score
+// Pick suggestions for the open roles: a candidate scores on its duo record with the allies
+// already in its linked roles (st.duos, +3/+3 smoothing) plus its lane record against the enemy
+// already in that role (st.lanes, +2/+2), each from 5+ games. Each is an edge over 50% weighted
+// by sqrt(games), so 62-45 outranks 4-1, a great duo that gets countered sinks, and a clean
+// counter with no duo data can still rank. An established duo (edge >= 0.5) is kept even when
+// its counter drags it below zero, flagged `countered`, so the trade-off is visible.
+// A candidate counts for role r if 20%+ of its games are there.
+export function duoPicks(st: Stats, allies: string[], enemies: string[], skip: (c: string) => boolean, max = 4) {
+  const ar = assignRoles(st, allies), er = assignRoles(st, enemies);
+  const edge = ([n, w]: [number, number], k: number) => ((w + k) / (n + 2 * k) - 0.5) * Math.sqrt(n);
+  const best: Record<string, { champ: string; role: number; duos: Rec2[]; vs?: Rec2; score: number; countered: boolean }> = {};
+  for (const [c, h] of Object.entries(st.roles ?? {})) {
     if (skip(c) || allies.includes(c)) continue;
-    const t = (tot[c] ??= { n: 0, w: 0 });
-    t.n += n; t.w += w;
+    const total = h.reduce((a, b) => a + b, 0);
+    for (let r = 0; r < 5; r++) {
+      if (ar.includes(r) || h[r] < total * 0.2) continue;
+      const duos = LINKS[r].map(l => allies[ar.indexOf(l)]).filter(Boolean)
+        .map(a => ({ champ: a, rec: st.duos?.[c]?.[a] })).filter(d => d.rec && d.rec[0] >= 5)
+        .map(d => ({ champ: d.champ, n: d.rec![0], w: d.rec![1], e: edge(d.rec!, 3) }));
+      const foe = enemies[er.indexOf(r)];
+      const lane = foe ? st.lanes?.[c]?.[foe] : undefined;
+      const vs = lane && lane[0] >= 5 ? { champ: foe, n: lane[0], w: lane[1], e: edge(lane, 2) } : undefined;
+      if (!duos.length && !vs) continue;
+      const duo = duos.reduce((s, d) => s + d.e, 0), score = duo + (vs?.e ?? 0);
+      if ((score > 0 || duo >= 0.5) && score > (best[c]?.score ?? -Infinity))
+        best[c] = { champ: c, role: r, duos, vs, score, countered: !!vs && vs.e < 0 };
+    }
   }
-  return Object.entries(tot)
-    .filter(([, t]) => t.n >= min)
-    .map(([champ, t]) => ({ champ, ...t, adj: (t.w + 2) / (t.n + 4) }))
-    .filter(r => r.adj > 0.5)
-    .sort((a, b) => b.adj - a.adj)
-    .slice(0, max);
+  return Object.values(best).sort((a, b) => b.score - a.score).slice(0, max);
 }
 
-// Best partners for c on the same team, by win rate pulled toward 50% (+2/+2) so 3-0 doesn't
-// outrank 15-5; at least `min` games together.
+// Natural pairs: lane partners picked together far more often than chance (Lucian+Milio,
+// Kalista+Renata), whatever they win. share = games together / all games of the ally already
+// picked. Only partners whose main role is linked to that ally's role and still open.
+export function partners(st: Stats, allies: string[], skip: (c: string) => boolean, min = 0.25, max = 4) {
+  const ar = assignRoles(st, allies);
+  const main = (c: string) => { const h = st.roles?.[c]; return h ? h.indexOf(Math.max(...h)) : -1; };
+  const best: Record<string, { champ: string; with: string; n: number; w: number; share: number; role: number }> = {};
+  allies.forEach((a, i) => {
+    const total = (st.roles?.[a] ?? []).reduce((x, y) => x + y, 0);
+    for (const [c, [n, w]] of Object.entries(st.duos?.[a] ?? {})) {
+      const role = main(c), share = n / Math.max(total, 1);
+      if (skip(c) || allies.includes(c) || n < 5 || share < min || ar.includes(role) || !LINKS[ar[i]]?.includes(role)) continue;
+      if (share > (best[c]?.share ?? 0)) best[c] = { champ: c, with: a, n, w, share, role };
+    }
+  });
+  return Object.values(best).sort((a, b) => b.share - a.share).slice(0, max);
+}
+
+// Best partners for c: lane partners (st.duos) when available, else anyone on the same team;
+// win rate pulled toward 50% (+2/+2) so 3-0 doesn't outrank 15-5; at least `min` games together.
 export function bestWith(st: Stats, c: string, min = 3, max = 5) {
-  return Object.entries(st.synergy?.[c] ?? {})
+  return Object.entries(st.duos?.[c] ?? st.synergy?.[c] ?? {})
     .filter(([, [n]]) => n >= min)
     .map(([champ, [n, w]]) => ({ champ, n, w, adj: (w + 2) / (n + 4) }))
     .filter(r => r.adj > 0.5)

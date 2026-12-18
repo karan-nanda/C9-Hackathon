@@ -1,6 +1,6 @@
 import './style.css';
 import { ORDER, type Game, type Series, type Side, act, fearlessLocked, firstSide, newGame, order, newSeries, picks, teamOn, unavailable } from './draft.ts';
-import { PHASES, ROLES, type Stats, type TeamStats, assignRoles, bestWith, key, laneMatchups, mainRole, metaBans, metaFor, phaseOf, predictNext, priority, sleeperBans, synergyPicks } from './stats.ts';
+import { PHASES, ROLES, type Stats, type TeamStats, assignRoles, bestWith, duoPicks, key, partners, laneMatchups, mainRole, metaBans, metaFor, phaseOf, predictNext, priority } from './stats.ts';
 
 type Champ = { name: string; img: string; splash: string; tags: string[] };
 const DD = 'https://ddragon.leagueoflegends.com';
@@ -44,6 +44,14 @@ const chip = (r: Rec, long = false, extra = false) =>
 const STRIP = 3; // chips in the strip row: 3 is what fits with full labels ("Ban their best") next to Ban/Undo; the rest go in +N
 const slots = (g: Game, side: Side, kind: 'ban' | 'pick') =>
   order(g).map((s, i) => [s, i] as const).filter(([s]) => s.side === side && s.kind === kind);
+
+// The current meta for this series' teams (see metaFor) and a label for it.
+function curMeta() {
+  const [a, b] = series.teams.map(n => stats.teams[n]?.league);
+  const m = metaFor(stats, a, b);
+  const own = m !== stats.recent && m !== stats.global;
+  return { m, label: m.from ? `${own ? `${a} ` : ''}since ${m.from.slice(0, 10)}` : 'all games' };
+}
 
 async function load() {
   const [ver] = await (await fetch(`${DD}/api/versions.json`)).json();
@@ -100,7 +108,7 @@ function render() {
 
   const prio = (team: string) => {
     const t = stats.teams[team];
-    const rows = priority(t ?? stats.global, gone).map(p => `<li data-champ="${p.champ}" class="${p.champ === selected ? 'on' : ''}">${img(p.champ)}
+    const rows = priority(t ?? meta, gone).map(p => `<li data-champ="${p.champ}" class="${p.champ === selected ? 'on' : ''}">${img(p.champ)}
       <b>${esc(nameOf(p.champ))}</b><span class="score">${p.score.toFixed(2)}</span>
       <small>${p.s.picks}P · ${p.s.bans}B · ${pct(p.s.wins, p.s.picks)} WR</small></li>`).join('');
     return `<div class="panel prio"><h3 class="display">${esc(team)}${t ? ` <small>${t.games} games</small>` : ' <em>no team data · meta</em>'}</h3><ol>${rows}</ol></div>`;
@@ -158,7 +166,8 @@ function render() {
   // Ban suggestions (ban steps only): the enemy's strongest champions still available, by
   // their own record. Win rate is pulled toward 50% (+2 wins, +2 losses) so a 3-0 doesn't
   // outrank a 12-6, then weighted by sqrt(games). Champions for a role the enemy has
-  // already filled this game are skipped: banning them would be wasted.
+  // already filled this game are skipped: banning them would be wasted, and so are champions under
+  // 10% presence in the last ~60 days (all leagues): out of the current meta, not worth a ban.
   const enemyOf = (side: Side): Side => (side === 'blue' ? 'red' : 'blue');
   const banRecs = (): Rec[] => {
     if (step?.kind !== 'ban') return [];
@@ -166,15 +175,17 @@ function render() {
     const t = stats.teams[team];
     if (!t) return [];
     const filled = new Set(assignRoles(stats, picks(g, enemyOf(step.side))));
+    const now = stats.recent;
+    const presence = (c: string) => now ? ((now.champs[c]?.picks ?? 0) + (now.champs[c]?.bans ?? 0)) / now.games : 1;
     return Object.entries(t.champs)
-      .filter(([c, s]) => s.picks >= 3 && !gone.has(c) && champs.has(c) && !filled.has(teamRole(t, c)))
+      .filter(([c, s]) => s.picks >= 3 && !gone.has(c) && champs.has(c) && !filled.has(teamRole(t, c)) && presence(c) >= 0.1)
       .map(([c, s]) => ({ c, s, wr: (s.wins + 2) / (s.picks + 4) }))
       .filter(x => x.wr > 0.5)
       .sort((a, b) => b.wr * Math.sqrt(b.s.picks) - a.wr * Math.sqrt(a.s.picks))
       .slice(0, 6)
       .map(({ c, s }) => ({ c, kind: 'ban', type: 'Ban their best', group: `Ban their best · vs ${esc(team)}`,
         why: `won ${s.wins} of ${s.picks}`, long: `they won ${s.wins} of ${s.picks} games with it`,
-        title: `${esc(team)} picked ${esc(nameOf(c))} in ${s.picks} of ${t.games} games and won ${s.wins}; banned it ${s.bans}×` }));
+        title: `${esc(team)} picked ${esc(nameOf(c))} in ${s.picks} of ${t.games} games and won ${s.wins}; banned it ${s.bans}×${now ? `; ${pct(presence(c) * now.games, now.games)} presence in the last 60 days` : ''}` }));
   };
 
   // Fearless squeeze: enemy players (in roles still open) close to running out of comfort picks,
@@ -199,11 +210,9 @@ function render() {
       });
   };
 
-  // Meta + sleeper bans (ban steps): from the recent window, so they follow the current patch,
+  // Meta bans (ban steps): from the recent window, so they follow the current patch,
   // and recomputed every render, so each ban moves the next one up. Skips roles the enemy filled.
-  const [la, lb] = series.teams.map(n => stats.teams[n]?.league);
-  const meta = metaFor(stats, la, lb);
-  const recent = (meta.from ? `${la && la === lb ? `${la} ` : ''}since ${meta.from.slice(0, 10)}` : 'all games');
+  const { m: meta, label: recent } = curMeta();
   const banSkip = () => {
     const filled = new Set(assignRoles(stats, picks(g, enemyOf(step!.side))));
     return (c: string) => gone.has(c) || !champs.has(c) || filled.has(ROLES.indexOf(mainRole(stats, c)));
@@ -212,15 +221,6 @@ function render() {
     c, kind: 'ban', type: 'Meta ban', group: `Meta bans · ${recent}`,
     why: `banned ${pct(s.bans, s.bans / rate)}`, long: `banned in ${pct(s.bans, s.bans / rate)} of recent games · ${pct(s.wins, s.picks)} WR`,
     title: `${esc(nameOf(c))}: banned ${s.bans}×, picked ${s.picks}× (won ${s.wins}) in ${Math.round(s.bans / rate)} games ${recent}` }));
-  const sleeperRecs = (): Rec[] => {
-    if (step?.kind !== 'ban') return [];
-    const team = teamOn(series, g, enemyOf(step.side));
-    return sleeperBans(meta, stats.teams[team], banSkip(), 4).map(({ champ: c, s, e }) => ({
-      c, kind: 'ban', type: 'Sleeper', group: `Sleepers · winning, rarely banned · ${recent}`,
-      why: e ? `${esc(team)} ${e.wins}-${e.picks - e.wins}` : `${pct(s.wins, s.picks)} WR`,
-      long: `${pct(s.wins, s.picks)} WR in ${s.picks} recent games${e ? ` · ${esc(team)} ${e.wins}-${e.picks - e.wins}` : ''}`,
-      title: `${esc(nameOf(c))} won ${s.wins} of ${s.picks} games ${recent} but was banned only ${s.bans}×${e ? `; ${esc(team)} is ${e.wins}-${e.picks - e.wins} on it` : ''}` }));
-  };
 
   // Likely next action for the team on the clock, from its habits in this phase from this draft position.
   const predict = (): Rec[] => {
@@ -240,18 +240,37 @@ function render() {
       title: `In ${games} ${pos} games, ${esc(team)} ${did} ${esc(nameOf(p.champ))} in their ${PHASES[phaseOf(at + 1)]} ${p.n} times` }));
   };
 
-  // Pick steps: champions that have won most alongside the clock team's picks so far.
+  // Pick steps: lane-partner duos with the clock team's picks (bot+support, jungle+mid,
+  // top+jungle), weighed against the enemy already in that role.
+  // Natural pairs (Lucian+Milio): pick steps complete your own pair; ban steps deny the
+  // enemy's, i.e. ban the usual partner of a champion they've already locked.
+  const pairRecs = (deny: boolean): Rec[] => {
+    if (!step || (step.kind === 'ban') !== deny) return [];
+    const side = deny ? enemyOf(step.side) : step.side;
+    const team = teamOn(series, g, side);
+    return partners(stats, picks(g, side), c => gone.has(c) || !champs.has(c), 0.25, 4).map(p => {
+      const share = `${Math.round(p.share * 100)}%`, rec = `${p.w}-${p.n - p.w} together`;
+      return { c: p.champ, kind: step.kind, type: deny ? 'Deny pair' : `${ROLES[p.role]} pair`,
+        group: deny ? `Deny pair · usual partners of ${esc(team)}'s picks` : 'Natural pairs · usual lane partners',
+        why: `${esc(nameOf(p.with))}'s partner ${share}`, long: `with ${esc(nameOf(p.with))} in ${share} of its games · ${rec}`,
+        title: `${esc(nameOf(p.champ))} was picked alongside ${esc(nameOf(p.with))} in ${p.n} games (${share} of ${esc(nameOf(p.with))}'s games), ${rec}` };
+    });
+  };
+
   const combos = (): Rec[] => {
     if (step?.kind !== 'pick') return [];
-    const allies = picks(g, step.side);
-    if (!allies.length) return [];
-    const filled = new Set(assignRoles(stats, allies));
-    const roleOf = (c: string) => ROLES.indexOf(mainRole(stats, c));
-    const list = synergyPicks(stats, allies, c => gone.has(c) || !champs.has(c) || filled.has(roleOf(c)), 3, 4);
-    const withWho = allies.length === 1 ? esc(nameOf(allies[0])) : `${esc(teamOn(series, g, step.side))}'s picks`;
-    return list.map(r => ({ c: r.champ, kind: 'pick', type: 'Pairs well', group: `Pairs well · with ${withWho}`,
-      why: `won ${r.w} of ${r.n} together`, long: `won ${r.w} of ${r.n} games together`,
-      title: `${esc(nameOf(r.champ))} has won ${r.w} of ${r.n} games alongside ${withWho}` }));
+    const allies = picks(g, step.side), enemies = picks(g, enemyOf(step.side));
+    if (!allies.length && !enemies.length) return [];
+    const rec = (r: { champ: string; n: number; w: number }) => `${esc(nameOf(r.champ))} ${r.w}-${r.n - r.w}`;
+    return duoPicks(stats, allies, enemies, c => gone.has(c) || !champs.has(c), 4).map(p => {
+      const parts = [...p.duos.map(d => ({ e: d.e, t: `with ${rec(d)}` })), ...(p.vs ? [{ e: p.vs.e, t: `${p.vs.w * 2 >= p.vs.n ? 'beats' : 'loses to'} ${rec(p.vs)}` }] : [])]
+        .sort((a, b) => b.e - a.e).map(x => x.t); // strongest reason first: it's the one on the chip
+      const duo = p.duos.reduce((s, d) => s + d.e, 0) >= (p.vs?.e ?? -Infinity);
+      return { c: p.champ, kind: 'pick', type: `${ROLES[p.role]} ${duo ? 'duo' : 'counter'}${p.countered ? ' · countered' : ''}`,
+        group: 'Duos & counters · lane partners and lane matchups', why: parts[0], long: parts.join(' · '),
+        title: `${esc(nameOf(p.champ))} (${ROLES[p.role]}): ${[...p.duos.map(d => `won ${d.w} of ${d.n} games with ${esc(nameOf(d.champ))}`),
+          ...(p.vs ? [`won ${p.vs.w} of ${p.vs.n} in lane against ${esc(nameOf(p.vs.champ))}`] : [])].join('; ')}` };
+    });
   };
 
   // Pick steps: the clock team's top priorities still available (meta priorities if the team
@@ -262,10 +281,10 @@ function render() {
     const t = stats.teams[team];
     const filled = new Set(assignRoles(stats, picks(g, step.side)));
     const roleOf = (c: string) => (t?.pools ? teamRole(t, c) : ROLES.indexOf(mainRole(stats, c)));
-    return priority(t ?? stats.global, gone, 60).filter(p => champs.has(p.champ) && !filled.has(roleOf(p.champ))).slice(0, 4)
-      .map(p => ({ c: p.champ, kind: 'pick', type: 'Priority', group: t ? `${esc(team)} priority` : 'Meta priority · no team data',
+    return priority(t ?? meta, gone, 60).filter(p => champs.has(p.champ) && !filled.has(roleOf(p.champ))).slice(0, 4)
+      .map(p => ({ c: p.champ, kind: 'pick', type: 'Priority', group: t ? `${esc(team)} priority` : `Meta priority · no team data · ${recent}`,
         why: `${p.s.picks}P · ${pct(p.s.wins, p.s.picks)} WR`, long: `${p.s.picks}P · ${p.s.bans}B · ${pct(p.s.wins, p.s.picks)} WR`,
-        title: `${t ? esc(team) : 'All teams'}: picked ${p.s.picks}, banned ${p.s.bans} in ${(t ?? stats.global).games} games; won ${p.s.wins} of ${p.s.picks}` }));
+        title: `${t ? esc(team) : 'All teams'}: picked ${p.s.picks}, banned ${p.s.bans} in ${(t ?? meta).games} games; won ${p.s.wins} of ${p.s.picks}` }));
   };
 
   // The recommendation strip: every candidate, deduped by champion (the earlier kind is the
@@ -273,9 +292,9 @@ function render() {
   // the best of each kind in order (variety), then the next best of each kind by its own score.
   const strip = () => {
     // first bans: the meta leads; second bans: target the enemy's open roles first
-    const kinds = !step ? [] : step.kind === 'pick' ? [predict(), combos(), fallback()]
-      : phaseOf(at + 1) === 0 ? [metaRecs(), banRecs(), sleeperRecs(), squeezeRecs(), predict()]
-      : [banRecs(), squeezeRecs(), metaRecs(), sleeperRecs(), predict()];
+    const kinds = !step ? [] : step.kind === 'pick' ? [predict(), pairRecs(false), combos(), fallback()]
+      : phaseOf(at + 1) === 0 ? [metaRecs(), banRecs(), squeezeRecs(), predict()]
+      : [banRecs(), pairRecs(true), squeezeRecs(), metaRecs(), predict()];
     const seen = new Map<string, Rec>();
     const lists = kinds.map(list => list.filter(r => {
       const first = seen.get(r.c);
@@ -416,8 +435,8 @@ function intel(k: string | null) {
   const mySide = order(g)[g.actions.length]?.side ?? 'blue';
   const enemy = picks(g, mySide === 'blue' ? 'red' : 'blue');
   const allies = picks(g, mySide).filter(c => c !== k);
-  const s = stats.global.champs[k];
-  const n = stats.games;
+  const { m, label } = curMeta(); // rates from the current meta (last ~60 days), season totals below
+  const s = m.champs[k], n = m.games, season = stats.global.champs[k];
   const { counteredBy, strongInto } = laneMatchups(stats, k);
   const row = (c: string, w: number, games: number) => `<li data-champ="${c}">${img(c)}<span>${esc(nameOf(c))}</span>
     <b>${pct(w, games)}</b><small>${w}-${games - w}</small></li>`;
@@ -429,9 +448,10 @@ function intel(k: string | null) {
       <div><b>${s ? pct(s.picks + s.bans, n) : '–'}</b><small>Presence</small></div>
       <div><b>${s ? pct(s.wins, s.picks) : '–'}</b><small>Win rate · ${s?.picks ?? 0}g</small></div>
     </div>
+    <p class="hint">${label} · ${n} games${season ? ` · season: ${pct(season.picks + season.bans, stats.games)} presence, ${pct(season.wins, season.picks)} WR in ${season.picks}g` : ''}</p>
     ${list(`Countered by (lane) · their WR`, counteredBy.map(r => row(r.champ, r.n - r.w, r.n)))}
     ${list(`Strong into (lane) · ${esc(nameOf(k))} WR`, strongInto.map(r => row(r.champ, r.w, r.n)))}
-    ${list(`Best with (same team) · WR together`, bestWith(stats, k).map(r => row(r.champ, r.w, r.n)))}
+    ${list(`Best lane partners · WR together`, bestWith(stats, k).map(r => row(r.champ, r.w, r.n)))}
     ${allies.length ? list(`With ${mySide} picks · WR together`, allies.map(b => {
       const [games, w] = stats.synergy?.[k]?.[b] ?? [0, 0];
       return row(b, w, games);

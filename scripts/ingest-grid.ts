@@ -5,7 +5,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { decompress } from 'fzstd';
-import { type Stats, type TeamStats, blank, key, phaseOf } from '../src/stats.ts';
+import { LINKS, type Stats, type TeamStats, blank, key, phaseOf } from '../src/stats.ts';
 import { fetchLeaguepedia, fetchRosters } from './leaguepedia.ts';
 
 // Team renames and GRID/Leaguepedia spelling differences -> one name (keys are key()-normalized).
@@ -19,7 +19,7 @@ export const teamName = (n: string) => ALIAS[key(n)] ?? n;
 const EARLY = 12; // sequence 1-12 = first ban phase + first pick phase
 
 export function aggregate(seriesStates: any[], since = ''): Stats {
-  const out: Stats = { source: 'grid', generatedAt: new Date().toISOString(), games: 0, global: { games: 0, champs: {} }, teams: {}, matchups: {}, roles: {}, lanes: {}, synergy: {} };
+  const out: Stats = { source: 'grid', generatedAt: new Date().toISOString(), games: 0, global: { games: 0, champs: {} }, teams: {}, matchups: {}, roles: {}, lanes: {}, synergy: {}, duos: {} };
   const byId: Record<string, TeamStats> = {};
   const names: Record<string, string> = {}; // team id -> latest name (input is chronological)
   const recent: Record<string, [string, string[]][]> = {}; // team id -> [date, lineup] per game
@@ -97,6 +97,13 @@ export function aggregate(seriesStates: any[], since = ''): Stats {
           p[0]++;
           if (me.won) p[1]++;
         });
+        // lane partners (top-jungle, jungle-mid, bot-support), both directions
+        LINKS.forEach((ls, r) => ls.forEach(l => {
+          if (!mine[r] || !mine[l]) return;
+          const m = ((out.duos![mine[r]] ??= {})[mine[l]] ??= [0, 0]);
+          m[0]++;
+          if (me.won) m[1]++;
+        }));
       }
       if (mine.length !== 5 || theirs.length !== 5) continue;
       mine.forEach((a: string, r: number) => {
@@ -147,9 +154,9 @@ export function aggregate(seriesStates: any[], since = ''): Stats {
     });
   }
   // one-off pairs are noise and most of the file size
-  for (const a of Object.keys(out.synergy!)) {
-    for (const [b, [n]] of Object.entries(out.synergy![a])) if (n < 2) delete out.synergy![a][b];
-    if (!Object.keys(out.synergy![a]).length) delete out.synergy![a];
+  for (const pairs of [out.synergy!, out.duos!]) for (const a of Object.keys(pairs)) {
+    for (const [b, [n]] of Object.entries(pairs[a])) if (n < 2) delete pairs[a][b];
+    if (!Object.keys(pairs[a]).length) delete pairs[a];
   }
   return out;
 }
