@@ -2,6 +2,8 @@
 // LTA, LCK 2025) plus LPL and later LCK from Leaguepedia (see leaguepedia.ts).
 // Usage: npm run ingest -- [--since=2026-01-01] [--data=../stl-hackathon-2026-grid-starter] [--refresh]
 // The output is derived from licensed GRID data: it is gitignored and must never be committed.
+// --leaguepedia-only: reads no GRID data at all and writes public/stats.json (LCK + LPL,
+// CC BY-SA), the committed file the public GitHub Pages site runs on.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { decompress } from 'fzstd';
@@ -220,7 +222,8 @@ const arg = (name: string) => process.argv.find(a => a.startsWith(`--${name}=`))
 if (process.argv[1]?.endsWith('ingest-grid.ts')) {
   const dir = arg('data') ?? process.env.STL_DATA_DIR ?? '../stl-hackathon-2026-grid-starter';
   const since = arg('since') ?? '';
-  const rows = readFileSync(join(dir, 'lol/series.csv'), 'utf8').trim().split('\n').slice(1)
+  const lpOnly = process.argv.includes('--leaguepedia-only');
+  const rows = lpOnly ? [] : readFileSync(join(dir, 'lol/series.csv'), 'utf8').trim().split('\n').slice(1)
     .map(l => l.split(','))
     .sort((a, b) => a[3].localeCompare(b[3])); // scheduled_start: oldest first so latest team names win
   const states: any[] = [];
@@ -232,13 +235,14 @@ if (process.argv[1]?.endsWith('ingest-grid.ts')) {
   }
   // LCK after GRID's last LCK day comes from Leaguepedia, so no game is counted twice.
   const lastLck = rows.filter(r => r[1].startsWith('LCK')).map(r => r[3]).sort().at(-1) ?? '';
-  const lp = await fetchLeaguepedia(since, lastLck.slice(0, 10) + 'T23:59:59Z', process.argv.includes('--refresh'));
+  const lp = await fetchLeaguepedia(since, lastLck && lastLck.slice(0, 10) + 'T23:59:59Z', process.argv.includes('--refresh'));
   states.push(...lp);
   // chronological, so each team's latest name wins
   const start = (s: any) => s.games?.[0]?.startedAt ?? '';
   states.sort((a, b) => start(a).localeCompare(start(b)));
   const stats = aggregate(states, since);
-  stats.sources = ['GRID', 'Leaguepedia'];
+  if (lpOnly) stats.source = 'leaguepedia';
+  stats.sources = lpOnly ? ['Leaguepedia'] : ['GRID', 'Leaguepedia'];
   // The current meta: the last RECENT_DAYS of data (whole-season averages bury the current patch's bans),
   // overall and per league, each league's window ending at its own last game.
   const recent = (sts: any[], to?: string) => {
@@ -255,6 +259,7 @@ if (process.argv[1]?.endsWith('ingest-grid.ts')) {
   // Leaguepedia knows LPL/LCK lineups directly; it overrides the inferred (and older) GRID LCK ones.
   for (const [team, roster] of Object.entries(await fetchRosters(process.argv.includes('--refresh'))))
     if (stats.teams[teamName(team)] && roster.every(Boolean)) stats.teams[teamName(team)].roster = roster;
-  writeFileSync('public/grid-stats.json', JSON.stringify(stats));
-  console.log(`GRID ${states.length - lp.length} series + Leaguepedia ${lp.length} games -> ${stats.games} games, ${Object.keys(stats.teams).length} teams -> public/grid-stats.json`);
+  const out = lpOnly ? 'public/stats.json' : 'public/grid-stats.json';
+  writeFileSync(out, JSON.stringify(stats));
+  console.log(`GRID ${states.length - lp.length} series + Leaguepedia ${lp.length} games -> ${stats.games} games, ${Object.keys(stats.teams).length} teams -> ${out}`);
 }

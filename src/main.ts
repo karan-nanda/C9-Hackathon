@@ -67,6 +67,11 @@ async function load() {
   // Real GRID stats are local-only (gitignored, data license); fall back to the sample.
   const real = await fetch('grid-stats.json');
   stats = await (real.ok && real.headers.get('content-type')?.includes('json') ? real : await fetch('stats.json')).json();
+  // Default matchup missing from this data (the public build has LCK + LPL only): use its two busiest teams.
+  if (!series.games.some(gm => gm.actions.length) && !series.teams.some(t => stats.teams[t])) {
+    const busiest = Object.entries(stats.teams).sort((a, b) => b[1].games - a[1].games).map(([t]) => t);
+    if (busiest.length > 1) series = newSeries(series.bestOf, [busiest[0], busiest[1]]);
+  }
   render();
 }
 
@@ -411,8 +416,8 @@ function render() {
     <select data-bo aria-label="Best of">${[1, 3, 5].map(n => `<option value="${n}" ${n === series.bestOf ? 'selected' : ''}>Bo${n}</option>`).join('')}</select>
     <button data-act="reset">New series</button>
     <a class="prep-link" href="./prep.html" target="fearless-prep" title="Draft prep sheet: one row of cards per game, live from this series; export to Excel">Prep sheet ↗</a>
-    ${stats.source === 'grid'
-      ? `<span class="badge" title="${stats.games} games from ${stats.from?.slice(0, 10) ?? '?'} to ${stats.to?.slice(0, 10) ?? '?'}">${(stats.sources ?? ['GRID']).map(esc).join(' + ')} · ${stats.games} games</span>`
+    ${stats.source !== 'sample'
+      ? `<span class="badge" title="${stats.source === 'leaguepedia' ? 'Public build: LCK + LPL drafts from Leaguepedia (lol.fandom.com, CC BY-SA 3.0). ' : ''}${stats.games} games from ${stats.from?.slice(0, 10) ?? '?'} to ${stats.to?.slice(0, 10) ?? '?'}">${(stats.sources ?? ['GRID']).map(esc).join(' + ')} · ${stats.games} games</span>`
       : `<span class="badge sample" title="Bundled sample stats, not real match data">Sample data · ${stats.games} games</span>`}
   </div>
 

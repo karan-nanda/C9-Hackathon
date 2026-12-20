@@ -14,7 +14,7 @@ export type TeamStats = {
   sideGames?: [number, number];
 };
 export type Stats = {
-  source: 'grid' | 'sample';
+  source: 'grid' | 'leaguepedia' | 'sample';
   sources?: string[]; // e.g. GRID, Leaguepedia
   generatedAt: string;
   games: number;

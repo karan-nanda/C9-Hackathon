@@ -2,6 +2,8 @@
 
 A League of Legends draft board built for **Fearless Draft** series (Cloud9 x JetBrains Hackathon 2026, Category 2).
 
+**Live demo: https://karan-nanda.github.io/C9-Hackathon/** (LCK + LPL data from Leaguepedia; see [Public demo](#public-demo)).
+
 - **Fearless series tracking**: Bo1/Bo3/Bo5. Any champion picked in an earlier game is locked for both teams.
 - **Pro draft order**: 20 steps (6 bans, 6 picks, 4 bans, 4 picks). You can skip a ban, undo, and swap sides for each game.
 - **High-priority picks/bans**: for each team, champions are ranked by presence (pick + ban rate) plus an early-phase bonus. The ranking is built from GRID match data and leaves out champions that are already gone.
@@ -36,6 +38,16 @@ The stats combine two sources:
    ```
    This reads each series' final GRID state (`games[].draftActions`, team results) and writes `public/grid-stats.json`.
 
-`public/grid-stats.json` is **gitignored**, because the GRID data license forbids committing or redistributing the data or anything derived from it. Without that file, the app falls back to `public/stats.json`, which holds randomly generated **sample** data and is labeled that way in the UI.
+`public/grid-stats.json` is **gitignored**, because the GRID data license forbids committing or redistributing the data or anything derived from it. Without that file, the app falls back to `public/stats.json`.
+
+## Public demo
+
+The [live demo](https://karan-nanda.github.io/C9-Hackathon/) is deployed to GitHub Pages by [.github/workflows/pages.yml](.github/workflows/pages.yml) on every push to `main`. It contains **no GRID data**: GitHub Actions builds it from the repo, where `grid-stats.json` never exists, and the workflow fails if that file shows up in the build.
+
+The demo runs on `public/stats.json`, which holds LCK and LPL drafts (2025–2026) from Leaguepedia only, under [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/). To rebuild it without reading any GRID data:
+
+```sh
+npm run ingest -- --leaguepedia-only   # writes public/stats.json
+```
 
 Champion names and icons come from Riot's public Data Dragon CDN.
