@@ -65,8 +65,8 @@ async function load() {
       tags: c.tags,
     }]));
   // Real GRID stats are local-only (gitignored, data license); fall back to the sample.
-  const real = await fetch('grid-stats.json');
-  stats = await (real.ok && real.headers.get('content-type')?.includes('json') ? real : await fetch('stats.json')).json();
+  const real = await fetch('grid-stats.json', { cache: 'no-cache' });
+  stats = await (real.ok && real.headers.get('content-type')?.includes('json') ? real : await fetch('stats.json', { cache: 'no-cache' })).json();
   // Default matchup missing from this data (the public build has LCK + LPL only): use its two busiest teams.
   if (!series.games.some(gm => gm.actions.length) && !series.teams.some(t => stats.teams[t])) {
     const busiest = Object.entries(stats.teams).sort((a, b) => b[1].games - a[1].games).map(([t]) => t);
