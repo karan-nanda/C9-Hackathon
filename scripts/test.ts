@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { ORDER, act, firstSide, newSeries, picks, unavailable } from '../src/draft.ts';
-import { ROLES, assignRoles, bestWith, draftOdds, duoPicks, laneMatchups, mainRole, partners, metaBans, metaFor, predictNext, priority } from '../src/stats.ts';
+import { ROLES, assignRoles, bestWith, draftOdds, rankNext, duoPicks, laneMatchups, mainRole, partners, metaBans, metaFor, predictNext, priority } from '../src/stats.ts';
 import { aggregate, laneOrder, teamName } from './ingest-grid.ts';
 import { toState } from './leaguepedia.ts';
 
@@ -170,6 +170,16 @@ assert.deepEqual(partners(pr, ['jax'], () => false), []);
   assert.ok(draft.p > form); // better champ + lane win pushes it further
   assert.equal(draft.parts[0].why, 'a vs b'); // biggest factor first
   assert.ok(draftOdds(st, meta, good, bad, ['b'], ['a']).p < form);
+}
+
+{
+  const ch = (picks: number, wins: number, bans: number) => ({ picks, wins, bans, early: 0 });
+  const st: any = { roles: { azir: [0, 0, 9, 0, 0], orianna: [0, 0, 9, 0, 0], vi: [0, 9, 0, 0, 0], xayah: [0, 0, 0, 9, 0], rakan: [0, 0, 0, 0, 9] }, duos: { xayah: { rakan: [8, 5] } } };
+  const meta: any = { games: 100, champs: { azir: ch(30, 15, 40), orianna: ch(20, 10, 5), vi: ch(25, 12, 30), xayah: ch(10, 5, 2), rakan: ch(5, 2, 1) } };
+  const x = (allies: string[]) => ({ pos: 0 as const, seq: 7, kind: 'pick' as const, allies, enemies: [] });
+  assert.equal(rankNext(st, meta, x([]), () => false)[0].champ, 'azir'); // most present
+  assert.equal(rankNext(st, meta, x(['azir']), () => false)[0].champ, 'vi'); // mid taken: no Orianna
+  assert.equal(rankNext(st, meta, x(['xayah']), () => false)[0].champ, 'rakan'); // natural partner
 }
 
 console.log('all tests passed');

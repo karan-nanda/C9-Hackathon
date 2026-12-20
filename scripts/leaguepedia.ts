@@ -75,6 +75,15 @@ export async function fetchRosters(refresh = false) {
     ['Top', 'Jungle', 'Mid', 'Bot', 'Support'].map(role => byRole[role]?.player.replace(/ \(.*\)$/, '') ?? '')]));
 }
 
+// Worlds (main event + play-in), for the backtest's held-out test set; cached in data/ like the rest.
+export async function fetchWorlds(refresh = false) {
+  const rows = await cached('leaguepedia-worlds', {
+    tables: 'PicksAndBansS7=PB,ScoreboardGames=SG', join_on: 'PB.GameId=SG.GameId',
+    fields: FIELDS.join(','), order_by: 'SG.DateTime_UTC', where: `SG.Tournament LIKE 'Worlds 202%'`,
+  }, refresh);
+  return rows.map(r => toState({ ...r, startedAt: r.date.replace(' ', 'T') + 'Z', league: 'Worlds' }));
+}
+
 export function toState(r: any) {
   const team = (n: 1 | 2) => r[`Team${n}`];
   const draftActions = ([1, 2] as const).flatMap((n, side) => (['ban', 'pick'] as const).flatMap(type =>

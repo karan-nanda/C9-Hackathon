@@ -134,6 +134,8 @@ button:disabled { opacity: .4; }
 .strip .who b { font-size: 13px; line-height: 1.15; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
 .strip .row { flex: 1; min-width: 0; display: flex; flex-wrap: nowrap; align-items: center; gap: 6px; }
 .strip .row .rec { flex: 1 1 auto; min-width: 0; max-width: 220px; } /* size to content first: long labels get the room */
+.strip .why { flex: 1 1 0; min-width: 0; padding: 4px 8px; border: 1px solid var(--line); border-left: 3px solid var(--side); background: var(--panel); font-size: 12px; line-height: 1.25; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.strip .why.blue { --side: var(--blue); } .strip .why.red { --side: var(--red); }
 .strip .none { margin: 0; color: var(--dim); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .more { flex: none; padding: 5px 9px; border-radius: 14px; color: var(--gold); border-color: var(--goldDim); background: rgba(1, 10, 19, .8); font-weight: 600; font-variant-numeric: tabular-nums; }
 .more[aria-expanded='true'] { border-color: var(--gold); background: rgba(200, 170, 110, .12); }

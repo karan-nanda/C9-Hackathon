@@ -1,6 +1,6 @@
 import './style.css';
 import { ORDER, type Game, type Series, type Side, act, fearlessLocked, firstSide, newGame, order, newSeries, picks, teamOn, unavailable } from './draft.ts';
-import { PHASES, ROLES, type Stats, type TeamStats, assignRoles, bestWith, draftOdds, duoPicks, key, partners, laneMatchups, mainRole, metaBans, metaFor, phaseOf, predictNext, priority } from './stats.ts';
+import { ROLES, type ChampStat, type Stats, type TeamStats, assignRoles, bestWith, draftOdds, duoPicks, key, partners, laneMatchups, mainRole, metaBans, metaFor, phaseOf, priority, rankNext } from './stats.ts';
 
 type Champ = { name: string; img: string; splash: string; tags: string[] };
 const DD = 'https://ddragon.leagueoflegends.com';
@@ -232,22 +232,31 @@ function render() {
     why: `banned ${pct(s.bans, s.bans / rate)}`, long: `banned in ${pct(s.bans, s.bans / rate)} of recent games · ${pct(s.wins, s.picks)} WR`,
     title: `${esc(nameOf(c))}: banned ${s.bans}×, picked ${s.picks}× (won ${s.wins}) in ${Math.round(s.bans / rate)} games ${recent}` }));
 
-  // Likely next action for the team on the clock, from its habits in this phase from this draft position.
+  // Likely next action for the team on the clock: the rankNext model (stats.ts), backtested on
+  // Worlds 2026: the real ban is in its top 3 32% of the time, the real pick 34%.
+  // The chip's reason is the feature that adds most to the champion's score.
   const predict = (): Rec[] => {
     if (!step) return [];
-    const team = teamOn(series, g, step.side);
-    const t = stats.teams[team];
-    if (!t?.phases) return [];
-    const side = step.side === firstSide(g) ? 0 : 1;
-    const pos = side ? 'second-pick' : 'first-pick';
-    const filled = new Set(assignRoles(stats, picks(g, step.side)));
-    const list = predictNext(t, side, at + 1, c => gone.has(c) || !champs.has(c) ||
-      (step.kind === 'pick' && filled.has(teamRole(t, c))), 4); // a pick for a role they already have is unlikely
-    const did = step.kind === 'ban' ? 'banned' : 'picked';
-    const games = t.sideGames?.[side] ?? 0;
-    return list.map(p => ({ c: p.champ, kind: step.kind, type: `Likely ${step.kind}`, group: `Likely ${step.kind} · ${esc(team)} · ${pos}`,
-      why: `${p.n} of ${games} games`, long: `${did} in ${p.n} of ${games} ${pos} games`,
-      title: `In ${games} ${pos} games, ${esc(team)} ${did} ${esc(nameOf(p.champ))} in their ${PHASES[phaseOf(at + 1)]} ${p.n} times` }));
+    const team = teamOn(series, g, step.side), enemy = teamOn(series, g, enemyOf(step.side));
+    const ban = step.kind === 'ban';
+    const x = { team: stats.teams[team], enemy: stats.teams[enemy], pos: (step.side === firstSide(g) ? 0 : 1) as 0 | 1, seq: at + 1,
+      kind: step.kind, allies: picks(g, step.side), enemies: picks(g, enemyOf(step.side)) };
+    const share = (c: string, f: (s: ChampStat) => number) => pct(meta.champs[c] ? f(meta.champs[c]) : 0, meta.games);
+    const reasons = (c: string) => [
+      `${esc(team)}'s usual ${ban ? 'ban' : 'pick'} here`,
+      `${esc(team)} ${ban ? 'bans' : 'picks'} it often`,
+      `${ban ? 'banned' : 'picked'} in ${share(c, s => ban ? s.bans : s.picks)} of games lately`,
+      `in ${share(c, s => s.picks + s.bans)} of drafts lately`,
+      `${esc(enemy)} plays it`,
+      `usual lane partner of ${ban ? 'their' : 'your'} pick`,
+    ];
+    return rankNext(stats, meta, x, c => gone.has(c) || !champs.has(c), undefined, 4).map(p => {
+      const top = p.f.slice(0, 6).reduce((b, v, i, a) => (v > a[b] ? i : b), 0);
+      const all = reasons(p.champ);
+      return { c: p.champ, kind: step.kind, type: `Likely ${step.kind}`, group: `Likely ${step.kind} · ${esc(team)} · prediction model`,
+        why: all[top], long: all.filter((_, i) => p.f[i] > 0).join(' · '),
+        title: `Prediction model (backtested on Worlds 2026: real ${step.kind} in its top 3 ${ban ? '32' : '34'}% of the time). ${esc(nameOf(p.champ))}: ${all.filter((_, i) => p.f[i] > 0).join('; ')}` };
+    });
   };
 
   // Pick steps: lane-partner duos with the clock team's picks (bot+support, jungle+mid,
@@ -324,11 +333,11 @@ function render() {
     const team = step ? teamOn(series, g, step.side) : '';
     return `<div class="strip">
       <div class="who ${step?.side ?? ''}" title="${esc(team)}">${step ? `<small>${step.kind} for</small><b>${esc(team)}</b>` : `<small>Draft complete</small><b>Game ${series.current + 1}</b>`}</div>
-      <div class="row">${!step ? '' : shown.length ? shown.map(r => chip(r, false, r === extra)).join('')
+      <div class="row">${!step ? odds.why.map(x => `<span class="why ${x.side}" title="Biggest factors behind the draft win odds (points ≈ percentage points)">${x.text}</span>`).join('') : shown.length ? shown.map(r => chip(r, false, r === extra)).join('')
         : '<p class="none">No suggestions: no data for this team</p>'}</div>
       ${moreNarrow ? `<button class="more ${more ? '' : 'narrow-only'}" data-act="more" aria-expanded="${moreOpen}"
         title="All ${all.length} suggestions, grouped by reason">+<b class="w">${more}</b><b class="n">${moreNarrow}</b></button>` : ''}
-      <button class="lockin display ${step?.kind ?? ''}" data-act="lock" ${selected && step ? '' : 'disabled'}>${step?.kind === 'ban' ? 'Ban' : 'Lock In'}</button>
+      ${step ? `<button class="lockin display ${step.kind}" data-act="lock" ${selected ? '' : 'disabled'}>${step.kind === 'ban' ? 'Ban' : 'Lock In'}</button>` : ''}
       <button class="undo" data-act="undo" ${at ? '' : 'disabled'} title="Undo the last ban or pick">Undo</button>
       ${moreOpen ? `<div class="recs-all">${groups}</div>` : ''}
     </div>`;
@@ -351,9 +360,9 @@ function render() {
     const [bt, rt] = (['blue', 'red'] as const).map(sd => teamOn(series, g, sd));
     const { p, parts } = draftOdds(stats, meta, stats.teams[bt], stats.teams[rt], picks(g, 'blue'), picks(g, 'red'));
     const nm = (w: string) => w === 'team form' ? w : w.replace(/[a-z0-9]+/g, c => champs.has(c) ? nameOf(c) : c);
-    const why = parts.slice(0, 5).map(x => `${x.e > 0 ? esc(bt) : esc(rt)} +${Math.round(Math.abs(x.e) * 25)}: ${esc(nm(x.why))}`).join('\n');
+    const top = parts.slice(0, 5).map(x => ({ side: x.e > 0 ? 'blue' : 'red', text: `${esc(x.e > 0 ? bt : rt)} +${Math.round(Math.abs(x.e) * 25)} · ${esc(nm(x.why))}` }));
     const b = Math.round(p * 100);
-    return `<div class="odds" title="Draft win odds (rough estimate)\n${why}"><b class="blue">${b}%</b><span><i style="width:${b}%"></i></span><b class="red">${100 - b}%</b></div>`;
+    return { why: top, bar: `<div class="odds" title="Draft win odds (rough estimate)\n${top.map(x => x.text).join('\n')}"><b class="blue">${b}%</b><span><i style="width:${b}%"></i></span><b class="red">${100 - b}%</b></div>` };
   })();
 
   const scroll = app.querySelector('.grid')?.scrollTop ?? 0;
@@ -367,7 +376,7 @@ function render() {
       <p>${step.side} side · ${step.side === firstSide(g) ? 'first' : 'second'} pick · ${step.kind} phase ${phaseOf(at + 1) < 2 ? 1 : 2} · step ${at + 1}/${ORDER.length}</p>
       <div class="timer ${step.side}"><i style="animation-delay:-${elapsed}s"></i></div>
       <span id="clock">${Math.max(0, Math.ceil(TURN - elapsed))}</span>` : `<h1 class="display">Draft Complete</h1><p>Game ${series.current + 1} locked in</p>`}
-      ${odds}
+      ${odds.bar}
     </div>
     <div class="banrow red">${bans('red')}</div>
   </div>

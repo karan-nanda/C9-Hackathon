@@ -19,6 +19,52 @@ npm test         # draft + aggregation logic
 npm run build    # static site in dist/
 ```
 
+## Pick & ban prediction: backtest on Worlds 2026
+
+The "Likely ban" and "Likely pick" chips come from a small scoring model (`rankNext` in [src/stats.ts](src/stats.ts)). At every step of the draft it ranks each champion that's still available by a weighted sum of seven signals:
+
+| Signal | Meaning |
+|---|---|
+| habit | the team's share of this champion in this phase, from this draft position |
+| team | how often the team bans / picks it |
+| meta | how often everyone bans / picks it in the last 2 months |
+| hot | its total presence (picks + bans) in the last 2 months: a high-ban champion left open gets picked |
+| enemy | bans only: how often the enemy plays it |
+| pair | usual lane partner of a champion already locked (Xayah → Rakan, Lucian → Milio) |
+| open | its role is still open |
+
+**How it was tested** (`npm run backtest`, [scripts/backtest.ts](scripts/backtest.ts)):
+
+- **Stats:** only the **LCS, LPL, LCK and LEC games from the 2 months before each Worlds**.
+- **Weights:** fitted on **Worlds 2025** (84 games).
+- **Test:** **Worlds 2026** (98 games, 46 series, play-in and main event), which was never used for fitting.
+- **Per action:** the model sees only what was known at that moment: earlier bans and picks, plus champions used earlier in the series (Fearless). It's then scored on where the champion actually banned or picked landed in its ranking.
+
+| Worlds 2026, 980 bans | top-1 | top-3 | top-5 |
+|---|---|---|---|
+| random | 1.0% | 3.0% | 4.9% |
+| team habit only | 4.3% | 8.4% | 11.5% |
+| meta only (last 2 months) | 12.6% | 27.2% | 34.2% |
+| **model** | **14.9%** | **32.2%** | **43.4%** |
+
+| Worlds 2026, 980 picks | top-1 | top-3 | top-5 |
+|---|---|---|---|
+| random | 1.0% | 3.1% | 5.2% |
+| team habit only | 1.8% | 4.6% | 8.2% |
+| meta only (last 2 months) | 8.7% | 18.8% | 25.3% |
+| **model** | **18.6%** | **34.3%** | **47.7%** |
+
+With about 100 champions available at each step, the real ban is one of the model's top 3 about a third of the time, and the real pick is in its top 5 almost half the time. That's about 10 times better than random, and better than either meta or team habit alone.
+
+Two findings shaped the app:
+
+- **Team habits on their own predict poorly at Worlds.** Teams draft against an unfamiliar field, and the habit data goes stale quickly. That's why the chips now use the model instead of raw habits.
+- **Lane partners and the open roles are the strongest pick signals.** The "pair" and "open" weights are the largest of the seven.
+
+First picks are easier to call than second-phase picks: 37% vs 30% top-3.
+
+The backtest only prints these numbers. It writes nothing derived from the data to disk. Worlds drafts come from Leaguepedia (CC BY-SA 3.0).
+
 ## GRID data
 
 The stats combine two sources:

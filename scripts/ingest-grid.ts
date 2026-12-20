@@ -217,12 +217,8 @@ function readSeries(file: string) {
   }
 }
 
-const RECENT_DAYS = 60;
-const arg = (name: string) => process.argv.find(a => a.startsWith(`--${name}=`))?.split('=')[1];
-if (process.argv[1]?.endsWith('ingest-grid.ts')) {
-  const dir = arg('data') ?? process.env.STL_DATA_DIR ?? '../stl-hackathon-2026-grid-starter';
-  const since = arg('since') ?? '';
-  const lpOnly = process.argv.includes('--leaguepedia-only');
+// Every series (GRID) and game (Leaguepedia, one game per state) as seriesStates, oldest first.
+export async function loadStates(dir: string, since = '', lpOnly = false, refresh = false) {
   const rows = lpOnly ? [] : readFileSync(join(dir, 'lol/series.csv'), 'utf8').trim().split('\n').slice(1)
     .map(l => l.split(','))
     .sort((a, b) => a[3].localeCompare(b[3])); // scheduled_start: oldest first so latest team names win
@@ -235,11 +231,21 @@ if (process.argv[1]?.endsWith('ingest-grid.ts')) {
   }
   // LCK after GRID's last LCK day comes from Leaguepedia, so no game is counted twice.
   const lastLck = rows.filter(r => r[1].startsWith('LCK')).map(r => r[3]).sort().at(-1) ?? '';
-  const lp = await fetchLeaguepedia(since, lastLck && lastLck.slice(0, 10) + 'T23:59:59Z', process.argv.includes('--refresh'));
+  const lp = await fetchLeaguepedia(since, lastLck && lastLck.slice(0, 10) + 'T23:59:59Z', refresh);
   states.push(...lp);
   // chronological, so each team's latest name wins
   const start = (s: any) => s.games?.[0]?.startedAt ?? '';
   states.sort((a, b) => start(a).localeCompare(start(b)));
+  return { states, lp };
+}
+
+export const RECENT_DAYS = 60;
+const arg = (name: string) => process.argv.find(a => a.startsWith(`--${name}=`))?.split('=')[1];
+if (process.argv[1]?.endsWith('ingest-grid.ts')) {
+  const dir = arg('data') ?? process.env.STL_DATA_DIR ?? '../stl-hackathon-2026-grid-starter';
+  const since = arg('since') ?? '';
+  const lpOnly = process.argv.includes('--leaguepedia-only');
+  const { states, lp } = await loadStates(dir, since, lpOnly, process.argv.includes('--refresh'));
   const stats = aggregate(states, since);
   if (lpOnly) stats.source = 'leaguepedia';
   stats.sources = lpOnly ? ['Leaguepedia'] : ['GRID', 'Leaguepedia'];

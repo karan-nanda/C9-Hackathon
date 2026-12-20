@@ -62,6 +62,51 @@ export function predictNext(t: TeamStats, side: 0 | 1, seq: number, skip: (c: st
   return cand.sort((a, b) => b[1] - a[1]).slice(0, max).map(([champ, n]) => ({ champ, n, share: n / total }));
 }
 
+// Next-action model: every available champion gets a feature vector, the ranking is the
+// weighted sum (weights fitted by scripts/backtest.ts on past drafts, 80/20 split by date).
+//   habit:   the team's share of this champ in this phase from this draft position
+//   team:    how often the team bans (ban) / picks (pick) it, per game
+//   meta:    how often everyone bans / picks it lately, per game
+//   hot:     its total recent presence (picks + bans): a high-ban champ left open gets picked
+//   enemy:   ban only: how often the enemy picks it (ban what they play)
+//   pair:    usual lane partner of a champion already locked (own for picks, enemy's for bans)
+//   open:    its role is still open (own team for picks, enemy for bans after their picks start)
+export const FEATURES = ['habit', 'team', 'meta', 'hot', 'enemy', 'pair', 'open'] as const;
+export type NextCtx = { team?: TeamStats; enemy?: TeamStats; pos: 0 | 1; seq: number; kind: 'ban' | 'pick'; allies: string[]; enemies: string[] };
+export function nextFeatures(st: Stats, meta: TeamStats, x: NextCtx, skip: (c: string) => boolean) {
+  const per = (t: TeamStats | undefined, c: string, f: (s: ChampStat) => number) => t && t.champs[c] ? f(t.champs[c]) / Math.max(t.games, 1) : 0;
+  const hab = x.team?.phases?.[x.pos]?.[phaseOf(x.seq)] ?? {};
+  const habTotal = Object.entries(hab).reduce((a, [c, n]) => a + (skip(c) ? 0 : n), 0) || 1;
+  const roleOf = (t: TeamStats | undefined, c: string) => {
+    let best = -1, most = 0;
+    t?.pools?.forEach((p, r) => { if ((p[c]?.[0] ?? 0) > most) { most = p[c][0]; best = r; } });
+    return best >= 0 ? best : ROLES.indexOf(mainRole(st, c));
+  };
+  const side = x.kind === 'pick' ? x.allies : x.enemies, sideTeam = x.kind === 'pick' ? x.team : x.enemy;
+  const filled = new Set(assignRoles(st, side));
+  const share = (c: string) => Math.max(0, ...side.map(a => {
+    const tot = Object.values(st.roles?.[a] ?? [0]).reduce((s, n) => s + n, 0);
+    return tot ? (st.duos?.[a]?.[c]?.[0] ?? 0) / tot : 0;
+  }));
+  const ban = x.kind === 'ban';
+  return Object.keys(meta.champs).filter(c => !skip(c)).map(champ => ({ champ, f: [
+    (hab[champ] ?? 0) / habTotal,
+    per(x.team, champ, s => ban ? s.bans : s.picks),
+    per(meta, champ, s => ban ? s.bans : s.picks),
+    per(meta, champ, s => s.picks + s.bans),
+    ban ? per(x.enemy, champ, s => s.picks) : 0,
+    share(champ),
+    filled.has(roleOf(sideTeam, champ)) ? 0 : 1,
+  ] }));
+}
+// Fitted by `npm run backtest` on Worlds 2025 (stats: the 2 months of league games before it);
+// tested on Worlds 2026: see the README's backtest table.
+export const NEXT_WEIGHTS: Record<'ban' | 'pick', number[]> = { ban: [0.5, 0.25, 0, 1, 1, 1, 1], pick: [0.5, 0.25, 1, 0.5, 0, 4, 2] };
+export function rankNext(st: Stats, meta: TeamStats, x: NextCtx, skip: (c: string) => boolean, w = NEXT_WEIGHTS[x.kind], max = 5) {
+  return nextFeatures(st, meta, x, skip).map(({ champ, f }) => ({ champ, f: f.map((v, i) => v * w[i]), score: f.reduce((s, v, i) => s + v * w[i], 0) }))
+    .sort((a, b) => b.score - a.score).slice(0, max);
+}
+
 // Roles that play off each other, by ROLES index: top-jungle, jungle-mid, bot-support.
 export const LINKS = [[1], [0, 2], [1], [4], [3]];
 
