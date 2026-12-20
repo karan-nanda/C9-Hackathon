@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { ORDER, act, firstSide, newSeries, picks, unavailable } from '../src/draft.ts';
-import { ROLES, assignRoles, bestWith, duoPicks, laneMatchups, mainRole, partners, metaBans, metaFor, predictNext, priority } from '../src/stats.ts';
+import { ROLES, assignRoles, bestWith, draftOdds, duoPicks, laneMatchups, mainRole, partners, metaBans, metaFor, predictNext, priority } from '../src/stats.ts';
 import { aggregate, laneOrder, teamName } from './ingest-grid.ts';
 import { toState } from './leaguepedia.ts';
 
@@ -156,6 +156,20 @@ assert.deepEqual(partners(pr, ['jax'], () => false), []);
   assert.equal(metaFor(st, 'LEC', 'LEC'), st.recent); // LEC data months old: overall recent instead
   assert.equal(metaFor(st, 'LCK', 'LPL'), st.recent); // cross-league: overall
   assert.deepEqual(metaBans(st.recent, c => c === 'gone').map(x => x.champ), ['cass', 'noc']);
+}
+
+{
+  const ch = (picks: number, wins: number) => ({ picks, wins, bans: 0, early: 0 });
+  const st: any = { roles: { a: [9, 0, 0, 0, 0], b: [9, 0, 0, 0, 0] }, lanes: { a: { b: [20, 16] } } };
+  const meta: any = { games: 100, champs: { a: ch(40, 24), b: ch(40, 16) } };
+  const good: any = { games: 50, champs: { x: ch(50, 35) } }, bad: any = { games: 50, champs: { x: ch(50, 15) } };
+  assert.equal(draftOdds(st, meta, undefined, undefined, [], []).p, 0.5); // nothing known: coin flip
+  const form = draftOdds(st, meta, good, bad, [], []).p;
+  assert.ok(form > 0.5 && form < 0.75); // stronger team favoured, smoothed
+  const draft = draftOdds(st, meta, good, bad, ['a'], ['b']);
+  assert.ok(draft.p > form); // better champ + lane win pushes it further
+  assert.equal(draft.parts[0].why, 'a vs b'); // biggest factor first
+  assert.ok(draftOdds(st, meta, good, bad, ['b'], ['a']).p < form);
 }
 
 console.log('all tests passed');

@@ -38,6 +38,10 @@ button:disabled { opacity: .4; }
 .title h1.turn.blue { --side: var(--blue); }
 .title h1.turn.red { --side: var(--red); }
 .title h1 span { white-space: nowrap; color: var(--gold); }
+.odds { display: flex; align-items: center; gap: 8px; margin: 6px auto 0; max-width: 320px; font-size: 12px; cursor: help; }
+.odds .blue { color: var(--blue); } .odds .red { color: var(--red); }
+.odds span { flex: 1; height: 6px; background: var(--red); overflow: hidden; }
+.odds i { display: block; height: 100%; background: var(--blue); transition: width .5s; }
 .title p { margin: 4px 0 0; color: var(--dim); font-size: 11px; text-transform: uppercase; letter-spacing: .12em; }
 .timer { position: relative; width: 380px; max-width: 100%; height: 3px; margin: 6px auto 0; background: #1e282d; }
 .timer i {

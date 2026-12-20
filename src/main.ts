@@ -1,6 +1,6 @@
 import './style.css';
 import { ORDER, type Game, type Series, type Side, act, fearlessLocked, firstSide, newGame, order, newSeries, picks, teamOn, unavailable } from './draft.ts';
-import { PHASES, ROLES, type Stats, type TeamStats, assignRoles, bestWith, duoPicks, key, partners, laneMatchups, mainRole, metaBans, metaFor, phaseOf, predictNext, priority } from './stats.ts';
+import { PHASES, ROLES, type Stats, type TeamStats, assignRoles, bestWith, draftOdds, duoPicks, key, partners, laneMatchups, mainRole, metaBans, metaFor, phaseOf, predictNext, priority } from './stats.ts';
 
 type Champ = { name: string; img: string; splash: string; tags: string[] };
 const DD = 'https://ddragon.leagueoflegends.com';
@@ -341,6 +341,16 @@ function render() {
     </button><button class="hdel" data-del="${i}" aria-label="Delete this series" title="Delete">×</button></li>`;
   }).join('');
 
+  // Draft win odds for blue, from team form plus everything locked so far; tooltip = biggest factors.
+  const odds = (() => {
+    const [bt, rt] = (['blue', 'red'] as const).map(sd => teamOn(series, g, sd));
+    const { p, parts } = draftOdds(stats, meta, stats.teams[bt], stats.teams[rt], picks(g, 'blue'), picks(g, 'red'));
+    const nm = (w: string) => w === 'team form' ? w : w.replace(/[a-z0-9]+/g, c => champs.has(c) ? nameOf(c) : c);
+    const why = parts.slice(0, 5).map(x => `${x.e > 0 ? esc(bt) : esc(rt)} +${Math.round(Math.abs(x.e) * 25)}: ${esc(nm(x.why))}`).join('\n');
+    const b = Math.round(p * 100);
+    return `<div class="odds" title="Draft win odds (rough estimate)\n${why}"><b class="blue">${b}%</b><span><i style="width:${b}%"></i></span><b class="red">${100 - b}%</b></div>`;
+  })();
+
   const scroll = app.querySelector('.grid')?.scrollTop ?? 0;
   const elapsed = (Date.now() - turnStart) / 1000;
 
@@ -352,6 +362,7 @@ function render() {
       <p>${step.side} side · ${step.side === firstSide(g) ? 'first' : 'second'} pick · ${step.kind} phase ${phaseOf(at + 1) < 2 ? 1 : 2} · step ${at + 1}/${ORDER.length}</p>
       <div class="timer ${step.side}"><i style="animation-delay:-${elapsed}s"></i></div>
       <span id="clock">${Math.max(0, Math.ceil(TURN - elapsed))}</span>` : `<h1 class="display">Draft Complete</h1><p>Game ${series.current + 1} locked in</p>`}
+      ${odds}
     </div>
     <div class="banrow red">${bans('red')}</div>
   </div>

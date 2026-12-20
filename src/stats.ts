@@ -151,6 +151,35 @@ export function assignRoles(st: Stats, champs: string[]): number[] {
   return best;
 }
 
+// Draft win odds for team A vs team B from what's locked so far, as log-odds summed over:
+// team form (all their games), each pick's recent-meta win rate (half weight: a win rate
+// also reflects who played it), lane matchups between same-role picks, and lane-partner duos.
+// Every record is pulled toward 50% so small samples barely move it. Empty draft = team form only.
+// ponytail: naive additive model, not fitted to results; fit weights on past drafts if it matters.
+export function draftOdds(st: Stats, meta: TeamStats, a: TeamStats | undefined, b: TeamStats | undefined, pa: string[], pb: string[]) {
+  const lo = (w: number, n: number, k: number) => Math.log((w + k) / (n - w + k));
+  const parts: { e: number; why: string }[] = [];
+  const form = (t?: TeamStats) => t ? lo(Object.values(t.champs).reduce((s, c) => s + c.wins, 0) / 5, t.games, 10) : 0;
+  parts.push({ e: form(a) - form(b), why: 'team form' });
+  const champ = (c: string, sign: number) => {
+    const s = meta.champs[c];
+    if (s) parts.push({ e: sign * 0.5 * lo(s.wins, s.picks, 20), why: c });
+  };
+  pa.forEach(c => champ(c, 1)); pb.forEach(c => champ(c, -1));
+  const ra = assignRoles(st, pa), rb = assignRoles(st, pb);
+  ra.forEach((r, i) => {
+    const foe = pb[rb.indexOf(r)], l = foe && st.lanes?.[pa[i]]?.[foe];
+    if (l) parts.push({ e: lo(l[1], l[0], 10), why: `${pa[i]} vs ${foe}` });
+  });
+  for (const [side, ps, rs] of [[1, pa, ra], [-1, pb, rb]] as const)
+    rs.forEach((r, i) => LINKS[r].filter(l => l > r).forEach(l => {
+      const mate = ps[rs.indexOf(l)], d = mate && st.duos?.[ps[i]]?.[mate];
+      if (d) parts.push({ e: side * lo(d[1], d[0], 10), why: `${ps[i]} + ${mate}` });
+    }));
+  const x = parts.reduce((s, p) => s + p.e, 0);
+  return { p: 1 / (1 + Math.exp(-x)), parts: parts.filter(p => p.e).sort((m, n) => Math.abs(n.e) - Math.abs(m.e)) };
+}
+
 // Lane opponents of c with at least `min` games, from c's point of view.
 // counteredBy: opponents that beat c most; strongInto: opponents c beats most.
 export function laneMatchups(st: Stats, c: string, min = 2) {
