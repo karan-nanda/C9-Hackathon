@@ -37,9 +37,9 @@ const img = (k: string | null | undefined) => (k && champs.get(k) ? `<img src="$
 // alone. `why` is the short one-line reason with its sample size (strip); `long` the full reason line (+N list);
 // `group` the heading it's listed under in the +N list; `title` the tooltip (already escaped).
 type Rec = { c: string; kind: 'ban' | 'pick'; type: string; group: string; why: string; long: string; title: string; squeeze?: boolean };
-// One chip. Selected (.on) is the only gold-glow state, as in the grid. `extra` = the 4th strip chip, hidden ≤1440px.
-const chip = (r: Rec, long = false, extra = false) =>
-  `<button class="rec rec-${r.kind}${r.squeeze ? ' squeeze' : ''}${r.c === selected ? ' on' : ''}${extra ? ' extra' : ''}" data-champ="${r.c}" title="${r.title}">
+// One chip. Selected (.on) is the only gold-glow state, as in the grid.
+const chip = (r: Rec, long = false) =>
+  `<button class="rec rec-${r.kind}${r.squeeze ? ' squeeze' : ''}${r.c === selected ? ' on' : ''}" data-champ="${r.c}" title="${r.title}">
     ${img(r.c)}<span><i class="kind">${r.type}</i><b>${esc(nameOf(r.c))}</b><small>${long ? r.long : r.why}</small></span></button>`;
 const STRIP = 3; // chips in the strip row: 3 is what fits with full labels ("Ban their best") next to Ban/Undo; the rest go in +N
 const slots = (g: Game, side: Side, kind: 'ban' | 'pick') =>
@@ -325,18 +325,19 @@ function render() {
     const row: Rec[] = [];
     for (let rank = 0; row.length < STRIP && lists.some(l => rank < l.length); rank++)
       for (const l of lists) if (l[rank] && row.length < STRIP) row.push(l[rank]);
-    const extra = row[3]; // the fill chip dropped at ≤1440px
     const shown = row.sort((a, b) => all.indexOf(a) - all.indexOf(b)); // grouped by kind in the row
-    const more = all.length - row.length, moreNarrow = all.length - Math.min(3, row.length);
-    if (!moreNarrow) moreOpen = false;
+    // The strip shows 3, 2 or 1 chips depending on the picker's width (container queries in style.css);
+    // +N counts what isn't on the strip at each width, and the CSS shows the matching number.
+    const left = (n: number) => all.length - Math.min(n, row.length);
+    if (!left(1)) moreOpen = false;
     const groups = lists.filter(l => l.length).map(l => `<section><h4>${l[0].group}</h4><div>${l.map(r => chip(r, true)).join('')}</div></section>`).join('');
     const team = step ? teamOn(series, g, step.side) : '';
     return `<div class="strip">
       <div class="who ${step?.side ?? ''}" title="${esc(team)}">${step ? `<small>${step.kind} for</small><b>${esc(team)}</b>` : `<small>Draft complete</small><b>Game ${series.current + 1}</b>`}</div>
-      <div class="row">${!step ? odds.why.map(x => `<span class="why ${x.side}" title="Biggest factors behind the draft win odds (points ≈ percentage points)">${x.text}</span>`).join('') : shown.length ? shown.map(r => chip(r, false, r === extra)).join('')
+      <div class="row">${!step ? odds.why.map(x => `<span class="why ${x.side}" title="Biggest factors behind the draft win odds (points ≈ percentage points)">${x.text}</span>`).join('') : shown.length ? shown.map(r => chip(r)).join('')
         : '<p class="none">No suggestions: no data for this team</p>'}</div>
-      ${moreNarrow ? `<button class="more ${more ? '' : 'narrow-only'}" data-act="more" aria-expanded="${moreOpen}"
-        title="All ${all.length} suggestions, grouped by reason">+<b class="w">${more}</b><b class="n">${moreNarrow}</b></button>` : ''}
+      ${left(1) ? `<button class="more${left(3) ? '' : ' no3'}${left(2) ? '' : ' no2'}" data-act="more" aria-expanded="${moreOpen}"
+        title="All ${all.length} suggestions, grouped by reason">+<b class="m3">${left(3)}</b><b class="m2">${left(2)}</b><b class="m1">${left(1)}</b></button>` : ''}
       ${step ? `<button class="lockin display ${step.kind}" data-act="lock" ${selected ? '' : 'disabled'}>${step.kind === 'ban' ? 'Ban' : 'Lock In'}</button>` : ''}
       <button class="undo" data-act="undo" ${at ? '' : 'disabled'} title="Undo the last ban or pick">Undo</button>
       ${moreOpen ? `<div class="recs-all">${groups}</div>` : ''}
@@ -366,6 +367,7 @@ function render() {
   })();
 
   const scroll = app.querySelector('.grid')?.scrollTop ?? 0;
+  const refocus = focusRef();
   const elapsed = (Date.now() - turnStart) / 1000;
 
   app.innerHTML = `
@@ -437,6 +439,25 @@ function render() {
 
   app.querySelector('.grid')!.scrollTop = scroll;
   filter();
+  restoreFocus(refocus);
+}
+
+// The whole app is re-rendered on every action, which would drop keyboard focus to <body>.
+// Remember the focused control by what it is (tag, first class, data-* key), and focus its
+// replacement afterwards. If it's gone or disabled (Lock In after a lock), keyboard users land in search.
+const KEYS = ['champ', 'act', 'game', 'tag', 'team', 'bo', 'load', 'del'];
+function focusRef() {
+  const a = document.activeElement as HTMLElement | null;
+  if (!a || a === document.body || !app.contains(a)) return null;
+  if (a.id) return `#${a.id}`;
+  const k = KEYS.find(k => a.dataset[k] !== undefined);
+  return k ? `${a.tagName.toLowerCase()}${a.classList[0] ? `.${a.classList[0]}` : ''}[data-${k}="${a.dataset[k]}"]` : null;
+}
+function restoreFocus(ref: string | null) {
+  if (!ref) return;
+  const el = app.querySelector<HTMLButtonElement>(ref);
+  if (el && !el.disabled && !el.hidden) el.focus({ preventScroll: true });
+  else if (keyboard) app.querySelector<HTMLInputElement>('#search')?.focus({ preventScroll: true });
 }
 
 function filter() {
@@ -570,8 +591,18 @@ app.addEventListener('dblclick', e => {
   if (k) lock(k);
 });
 
+// Keyboard or pointer: restoring focus after a re-render only falls back to the search box for keyboard users.
+let keyboard = false;
+document.addEventListener('pointerdown', () => { keyboard = false; });
 document.addEventListener('keydown', e => {
-  if (e.key === 'Enter' && selected && (e.target as HTMLElement).tagName !== 'INPUT') lock(selected);
+  keyboard = true;
+  const t = e.target as HTMLElement;
+  // Enter on a control does that control's job. It locks the selection only when nothing is focused,
+  // or on the selected grid champion itself (Enter selects, Enter again locks).
+  if (e.key === 'Enter' && selected && (t.closest<HTMLElement>('.grid .champ')?.dataset.champ === selected || !t.closest('button,a,input,select,textarea'))) {
+    e.preventDefault();
+    lock(selected);
+  }
   else if (e.key === 'Escape' && moreOpen) { moreOpen = false; render(); }
 });
 
@@ -579,7 +610,14 @@ app.addEventListener('change', e => {
   const t = e.target as HTMLInputElement;
   if (t.dataset.team) series.teams[+t.dataset.team] = t.value.trim();
   else if ('bo' in t.dataset) {
-    series.bestOf = +t.value;
+    const bo = +t.value;
+    // a shorter series drops games: confirm, and keep a copy of the full series in Saved series
+    const lost = series.games.slice(bo).filter(gm => gm.actions.length).length;
+    if (lost) {
+      if (!confirm(`Bo${bo} removes ${lost} drafted game${lost === 1 ? '' : 's'}. The full series is kept in Saved series. Continue?`)) { t.value = String(series.bestOf); return; }
+      history.unshift({ at: Date.now(), series: JSON.parse(JSON.stringify(series)) });
+    }
+    series.bestOf = bo;
     series.games = Array.from({ length: series.bestOf }, (_, i) => series.games[i] ?? newGame(i));
     series.current = Math.min(series.current, series.bestOf - 1);
   } else return;

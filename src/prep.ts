@@ -188,8 +188,21 @@ app.addEventListener('input', e => {
 });
 
 // Live link: the organizer saves its series on every change; other tabs get a storage event.
+// Browsers can drop that event for a sleeping/frozen background tab, so also re-check when this tab
+// becomes visible or focused, and once a second (a string compare: cheap). Only re-render on change.
+let seen = localStorage.getItem(SAVE);
+function syncFromOrganizer() {
+  const now = localStorage.getItem(SAVE);
+  if (now === seen) return;
+  seen = now;
+  series = readSeries();
+  render(true);
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) syncFromOrganizer(); });
+window.addEventListener('focus', syncFromOrganizer);
+setInterval(syncFromOrganizer, 1000);
 window.addEventListener('storage', e => {
-  if (e.key === SAVE) { series = readSeries(); render(true); }
+  if (e.key === SAVE) syncFromOrganizer();
   else if (e.key === PREP) { prep = JSON.parse(e.newValue ?? 'null') ?? { scenarios: [], notes: {} }; render(true); }
 });
 
