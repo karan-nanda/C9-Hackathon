@@ -104,12 +104,13 @@ function render() {
     if (!step) slotsShown.sort((a, b) => roles[a[1]] - roles[b[1]]);
     return `<h2>${esc(teamOn(series, g, side))}${roster ? `<small>${roster.map(esc).join(' · ')}</small>` : ''}</h2>` + slotsShown.map(([[s, i], n]) => {
     const c = shown(i);
-    const player = roster?.[c ? roles[n] : free[n - filled.length]];
+    const role = c ? roles[n] : free[n - filled.length]; // index into ROLES
+    const player = roster?.[role];
     const splash = i < at && c && champs.get(c) ? `--splash:url('${champs.get(c)!.splash}');` : '';
     return `<div class="card ${side} ${state(i)}" style="${splash}--n:${n}" ${i < at && c ? `data-champ="${c}"` : ''}>
       <div class="portrait">${img(c)}</div>
       <div class="info">${player ? `<span class="player">${esc(player)}</span>` : `<small>Pick ${s.n}</small>`}
-        <b>${c ? esc(nameOf(c)) : i === at ? 'Picking…' : ''}</b><small>${esc(teamOn(series, g, side))}</small></div>
+        <b>${c ? esc(nameOf(c)) : i === at ? 'Picking…' : ''}</b><small>${ROLES[role] ?? ''}</small></div>
     </div>`;
   }).join('');
   };
@@ -333,13 +334,16 @@ function render() {
     const groups = lists.filter(l => l.length).map(l => `<section><h4>${l[0].group}</h4><div>${l.map(r => chip(r, true)).join('')}</div></section>`).join('');
     const team = step ? teamOn(series, g, step.side) : '';
     return `<div class="strip">
-      <div class="who ${step?.side ?? ''}" title="${esc(team)}">${step ? `<small>${step.kind} for</small><b>${esc(team)}</b>` : `<small>Draft complete</small><b>Game ${series.current + 1}</b>`}</div>
+      <div class="who ${step?.side ?? ''}" title="${esc(team)}">${step ? `<small>${step.kind === 'ban' ? 'Ban' : 'Pick'} for</small><b>${esc(team)}</b>` : `<small>Draft complete</small><b>Game ${series.current + 1}</b>`}</div>
       <div class="row">${!step ? odds.why.map(x => `<span class="why ${x.side}" title="Biggest factors behind the draft win odds (points ≈ percentage points)">${x.text}</span>`).join('') : shown.length ? shown.map(r => chip(r)).join('')
         : '<p class="none">No suggestions: no data for this team</p>'}</div>
       ${left(1) ? `<button class="more${left(3) ? '' : ' no3'}${left(2) ? '' : ' no2'}" data-act="more" aria-expanded="${moreOpen}"
         title="All ${all.length} suggestions, grouped by reason">+<b class="m3">${left(3)}</b><b class="m2">${left(2)}</b><b class="m1">${left(1)}</b></button>` : ''}
       ${step ? `<button class="lockin display ${step.kind}" data-act="lock" ${selected ? '' : 'disabled'}>${step.kind === 'ban' ? 'Ban' : 'Lock In'}</button>` : ''}
-      <button class="undo" data-act="undo" ${at ? '' : 'disabled'} title="Undo the last ban or pick">Undo</button>
+      <div class="turnbtns">
+        <button class="undo" data-act="undo" ${at ? '' : 'disabled'} title="Undo the last ban or pick">Undo</button>
+        ${step?.kind === 'ban' ? '<button class="skip" data-act="skip" title="Skip this ban: no champion is banned">Skip ban</button>' : ''}
+      </div>
       ${moreOpen ? `<div class="recs-all">${groups}</div>` : ''}
     </div>`;
   };
@@ -363,8 +367,27 @@ function render() {
     const nm = (w: string) => w === 'team form' ? w : w.replace(/[a-z0-9]+/g, c => champs.has(c) ? nameOf(c) : c);
     const top = parts.slice(0, 5).map(x => ({ side: x.e > 0 ? 'blue' : 'red', text: `${esc(x.e > 0 ? bt : rt)} +${Math.round(Math.abs(x.e) * 25)} · ${esc(nm(x.why))}` }));
     const b = Math.round(p * 100);
-    return { why: top, bar: `<div class="odds" title="Draft win odds (rough estimate)\n${top.map(x => x.text).join('\n')}"><b class="blue">${b}%</b><span><i style="width:${b}%"></i></span><b class="red">${100 - b}%</b></div>` };
+    return { why: top, bar: `<div class="odds" title="Draft win odds (rough estimate)\n${top.map(x => x.text).join('\n')}">
+      <small>Draft odds (estimate)</small>
+      <div><span class="tname blue">${esc(bt)}</span><b class="blue">${b}%</b><span class="track"><i style="width:${b}%"></i></span><b class="red">${100 - b}%</b><span class="tname red">${esc(rt)}</span></div>
+    </div>` };
   })();
+
+  // The draft order as a track: one column per step, blue slots on the top row and red on the
+  // bottom, so the alternation and the double picks are visible. Squares = bans, circles = picks;
+  // a slot shows its champion once done. Gaps split the four phases (bans 1-6, picks 1-6, bans 7-10, picks 7-10).
+  const rail = order(g).map((s, i) => {
+    const c = g.actions[i];
+    const cls = ['slot', s.kind, s.side, i < at && 'done', i === at && 'now', i < at && !c && 'skipped'].filter(Boolean).join(' ');
+    const col = i + 1 + [6, 12, 16].filter(x => i >= x).length;
+    const tip = `Step ${i + 1}: ${teamOn(series, g, s.side)} ${s.kind} ${s.n}${i < at ? `, ${c ? nameOf(c) : 'skipped'}` : ''}`;
+    return `<span class="${cls}" style="grid-area:${s.side === 'blue' ? 1 : 2} / ${col}" title="${esc(tip)}">${i < at && c ? `<img src="${champs.get(c)?.img ?? ''}" alt="">` : ''}</span>`;
+  }).join('');
+
+  // game tabs, in the Games panel at the bottom of the red column
+  const games = series.games.map((gm, i) => `<button class="gtab ${i === series.current ? 'on' : ''}" data-game="${i}" ${i === series.current ? 'aria-current="true"' : ''}
+    title="${esc(series.teams[gm.blue])} on blue${firstSide(gm) === 'red' ? ', red picks first' : ''}">Game ${i + 1}
+    <small>${esc(series.teams[gm.blue])} blue${firstSide(gm) === 'red' ? ' · red 1st' : ''} · ${gm.actions.length}/20</small></button>`).join('');
 
   const scroll = app.querySelector('.grid')?.scrollTop ?? 0;
   const refocus = focusRef();
@@ -375,9 +398,10 @@ function render() {
     <div class="banrow blue">${bans('blue')}</div>
     <div class="title">
       ${step ? `<h1 class="display turn ${step.side}">${esc(teamOn(series, g, step.side))} <span>· ${step.kind} ${step.n}</span></h1>
-      <p>${step.side} side · ${step.side === firstSide(g) ? 'first' : 'second'} pick · ${step.kind} phase ${phaseOf(at + 1) < 2 ? 1 : 2} · step ${at + 1}/${ORDER.length}</p>
-      <div class="timer ${step.side}"><i style="animation-delay:-${elapsed}s"></i></div>
-      <span id="clock">${Math.max(0, Math.ceil(TURN - elapsed))}</span>` : `<h1 class="display">Draft Complete</h1><p>Game ${series.current + 1} locked in</p>`}
+      <p class="sr-only">${step.side} side, ${step.side === firstSide(g) ? 'first' : 'second'} pick, ${step.kind} phase ${phaseOf(at + 1) < 2 ? 1 : 2}, step ${at + 1} of ${ORDER.length}</p>
+      <div class="turnrow"><div class="rail" aria-hidden="true">${rail}</div><span id="clock">${Math.max(0, Math.ceil(TURN - elapsed))}</span></div>
+      <div class="timer ${step.side}"><i style="animation-delay:-${elapsed}s"></i></div>` : `<h1 class="display">Draft Complete</h1>
+      <div class="turnrow"><div class="rail" aria-hidden="true">${rail}</div></div><p>Game ${series.current + 1} locked in</p>`}
       ${odds.bar}
     </div>
     <div class="banrow red">${bans('red')}</div>
@@ -385,11 +409,19 @@ function render() {
 
   <div class="stage ${intro ? 'intro' : ''}">
     <section class="team">${cards('blue')}
-      <!-- champions burned by Fearless for this game. Wide screens: pulled out into the empty
-           margin left of the board (see .fearless in style.css); otherwise under the blue picks -->
-      <div class="panel side fearless">
-        <h3 class="display">Fearless locked <small>${locked.size} · ${champs.size - gone.size} available</small></h3>
-        ${fearless || `<p class="empty">${series.current ? 'No picks in earlier games.' : 'Champions picked in earlier games of the series show up here, locked for both teams.'}</p>`}
+      <!-- champions burned by Fearless for this game, with the saved series under it. Wide screens:
+           the pair is pulled out into the empty margin left of the board (see .fstack in style.css); otherwise under the blue picks -->
+      <div class="fstack">
+        <div class="panel side fearless">
+          <h3 class="display">Fearless locked <small>${locked.size} · ${champs.size - gone.size} available</small></h3>
+          ${fearless || `<p class="empty">${series.current ? 'No picks in earlier games.' : 'Champions picked in earlier games of the series show up here, locked for both teams.'}</p>`}
+        </div>
+        <!-- archived series + reset everything -->
+        <div class="panel side history">
+          <h3 class="display">Saved series <small>${history.length}</small></h3>
+          ${hist ? `<ul>${hist}</ul>` : '<p class="empty">Each series is saved here when you start a new one.</p>'}
+          <button class="danger" data-act="wipe">Delete all series</button>
+        </div>
       </div>
       ${pools('blue')}
     </section>
@@ -407,21 +439,21 @@ function render() {
     </section>
     <section class="team">${cards('red')}
       ${pools('red')}
-      <!-- right gap under red picks: archived series + reset everything -->
-      <div class="panel side history">
-        <h3 class="display">Saved series <small>${history.length}</small></h3>
-        ${hist ? `<ul>${hist}</ul>` : '<p class="empty">Each series is saved here when you start a new one.</p>'}
-        <button class="danger" data-act="wipe">Delete all series</button>
+      <!-- right gap under red picks: the games of the series + side controls for the current game -->
+      <div class="panel side series">
+        <h3 class="display">Games <small>Bo${series.bestOf}</small></h3>
+        <nav class="games" aria-label="Games in the series">${games}</nav>
+        <div class="sidectl">
+          <button data-act="swap" title="Swap which team is on blue side; first pick stays with its team">Swap sides</button>
+          <button data-act="first" ${at ? 'disabled title="Undo to the start of the draft to change first pick"' : 'title="Give first pick to the other team; sides stay"'}>Swap first pick</button>
+        </div>
       </div>
     </section>
+    <!-- champion details: under the strip, in the space the side columns leave, so hovering shows it on screen -->
+    <div id="intel" class="panel intel">${intel(focus ?? selected)}</div>
   </div>
 
   <div class="bar">
-    ${series.games.map((gm, i) => `<button class="gtab ${i === series.current ? 'on' : ''}" data-game="${i}">Game ${i + 1}
-      <small>${esc(series.teams[gm.blue])} blue${firstSide(gm) === 'red' ? ' · red 1st pick' : ''} · ${gm.actions.length}/20</small></button>`).join('')}
-    <button data-act="swap" title="Swap which team is on blue side; first pick stays with its team">Swap sides</button>
-    <button data-act="first" ${at ? 'disabled title="Undo to the start of the draft to change first pick"' : 'title="Give first pick to the other team; sides stay"'}>Swap first pick</button>
-    <button data-act="skip" ${step?.kind === 'ban' ? '' : 'disabled'}>Skip ban</button>
     <span class="spacer"></span>
     ${teamSelect(0)} vs ${teamSelect(1)}
     <select data-bo aria-label="Best of">${[1, 3, 5].map(n => `<option value="${n}" ${n === series.bestOf ? 'selected' : ''}>Bo${n}</option>`).join('')}</select>
@@ -434,7 +466,6 @@ function render() {
 
   <div class="coach">
     ${prio(series.teams[0])}${prio(series.teams[1])}
-    <div id="intel" class="panel intel">${intel(focus ?? selected)}</div>
   </div>`;
 
   app.querySelector('.grid')!.scrollTop = scroll;
@@ -492,16 +523,17 @@ function intel(k: string | null) {
   const { counteredBy, strongInto } = laneMatchups(stats, k);
   const row = (c: string, w: number, games: number) => `<li data-champ="${c}">${img(c)}<span>${esc(nameOf(c))}</span>
     <b>${pct(w, games)}</b><small>${w}-${games - w}</small></li>`;
-  const list = (title: string, rows: string[]) => `<h4>${title}</h4><ul>${rows.join('') || '<li class="hint">Not enough games</li>'}</ul>`;
-  return `<header>${img(k)}<div><h3 class="display">${esc(nameOf(k))}</h3><small>${mainRole(stats, k) || 'No role data'}</small></div></header>
+  const list = (title: string, rows: string[]) => `<section><h4>${title}</h4><ul>${rows.join('') || '<li class="hint">Not enough games</li>'}</ul></section>`;
+  // wide and short (it sits under the strip): name + rate tiles in one row, then the lists side by side
+  return `<div class="itop"><header>${img(k)}<div><h3 class="display">${esc(nameOf(k))}</h3><small>${mainRole(stats, k) || 'No role data'}</small></div></header>
     <div class="tiles">
       <div><b>${s ? pct(s.picks, n) : '–'}</b><small>Pick rate</small></div>
       <div><b>${s ? pct(s.bans, n) : '–'}</b><small>Ban rate</small></div>
       <div><b>${s ? pct(s.picks + s.bans, n) : '–'}</b><small>Presence</small></div>
       <div><b>${s ? pct(s.wins, s.picks) : '–'}</b><small>Win rate · ${s?.picks ?? 0}g</small></div>
-    </div>
+    </div></div>
     <p class="hint">${label} · ${n} games${season ? ` · season: ${pct(season.picks + season.bans, stats.games)} presence, ${pct(season.wins, season.picks)} WR in ${season.picks}g` : ''}</p>
-    ${list(`Countered by (lane) · their WR`, counteredBy.map(r => row(r.champ, r.n - r.w, r.n)))}
+    <div class="lists">${list(`Countered by (lane) · their WR`, counteredBy.map(r => row(r.champ, r.n - r.w, r.n)))}
     ${list(`Strong into (lane) · ${esc(nameOf(k))} WR`, strongInto.map(r => row(r.champ, r.w, r.n)))}
     ${list(`Best lane partners · WR together`, bestWith(stats, k).map(r => row(r.champ, r.w, r.n)))}
     ${allies.length ? list(`With ${mySide} picks · WR together`, allies.map(b => {
@@ -511,7 +543,7 @@ function intel(k: string | null) {
     ${enemy.length ? list(`vs ${mySide === 'blue' ? 'red' : 'blue'} picks · ${esc(nameOf(k))} WR`, enemy.map(b => {
       const [games, w] = stats.matchups[k]?.[b] ?? [0, 0];
       return row(b, w, games);
-    })) : ''}`;
+    })) : ''}</div>`;
 }
 
 app.addEventListener('click', e => {
