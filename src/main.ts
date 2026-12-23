@@ -97,7 +97,7 @@ function render() {
     const roster = stats.teams[teamOn(series, g, side)]?.roster;
     const pickSlots = slots(g, side, 'pick');
     const filled = pickSlots.map(([, i]) => shown(i)).filter((c): c is string => !!c);
-    const roles = assignRoles(stats, filled); // picks fill slots in order, so filled is a prefix
+    const roles = assignRoles(stats, filled, stats.teams[teamOn(series, g, side)]); // picks fill slots in order, so filled is a prefix
     const free = [0, 1, 2, 3, 4].filter(r => !roles.includes(r)); // unpicked players, in role order
     // once the draft is done, show the picks in role order (top, jungle, mid, bot, support)
     const slotsShown = pickSlots.map((x, n) => [x, n] as const);
@@ -126,7 +126,7 @@ function render() {
   const teamSelect = (i: number) => {
     const opt = (n: string) => `<option ${n === series.teams[i] ? 'selected' : ''}>${esc(n)}</option>`;
     const byLeague: Record<string, string[]> = {};
-    for (const [n, t] of Object.entries(stats.teams)) (byLeague[t.league ?? 'Other'] ??= []).push(n);
+    for (const [n, t] of Object.entries(stats.teams)) (byLeague[t.league ?? 'International'] ??= []).push(n);
     return `<select data-team="${i}" aria-label="Team ${i + 1}">
       ${stats.teams[series.teams[i]] ? '' : opt(series.teams[i])}
       ${Object.keys(byLeague).sort().map(l => `<optgroup label="${esc(l)}">${byLeague[l].sort((a, b) => a.localeCompare(b)).map(opt).join('')}</optgroup>`).join('')}
@@ -183,7 +183,7 @@ function render() {
     const team = teamOn(series, g, enemyOf(step.side));
     const t = stats.teams[team];
     if (!t) return [];
-    const filled = new Set(assignRoles(stats, picks(g, enemyOf(step.side))));
+    const filled = new Set(assignRoles(stats, picks(g, enemyOf(step.side)), stats.teams[teamOn(series, g, enemyOf(step.side))]));
     const now = stats.recent;
     const presence = (c: string) => now ? ((now.champs[c]?.picks ?? 0) + (now.champs[c]?.bans ?? 0)) / now.games : 1;
     return Object.entries(t.champs)
@@ -204,7 +204,7 @@ function render() {
     const team = teamOn(series, g, enemyOf(step.side));
     const t = stats.teams[team];
     if (!t) return [];
-    const filled = new Set(assignRoles(stats, picks(g, enemyOf(step.side))));
+    const filled = new Set(assignRoles(stats, picks(g, enemyOf(step.side)), stats.teams[teamOn(series, g, enemyOf(step.side))]));
     return ROLES.map((_, r) => ({ r, left: comfort(t, r).filter(([c]) => !gone.has(c)) }))
       .filter(x => !filled.has(x.r) && x.left.length && x.left.length <= 3)
       .sort((a, b) => a.left.length - b.left.length)
@@ -224,7 +224,8 @@ function render() {
   const { m: meta, label: recent } = curMeta();
   // Pick steps reuse it: a high-ban champion left open is a high-priority pick (skips your own filled roles).
   const banSkip = () => {
-    const filled = new Set(assignRoles(stats, picks(g, step!.kind === 'pick' ? step!.side : enemyOf(step!.side))));
+    const sd = step!.kind === 'pick' ? step!.side : enemyOf(step!.side);
+    const filled = new Set(assignRoles(stats, picks(g, sd), stats.teams[teamOn(series, g, sd)]));
     return (c: string) => gone.has(c) || !champs.has(c) || filled.has(ROLES.indexOf(mainRole(stats, c)));
   };
   const metaRecs = (): Rec[] => !step ? [] : metaBans(meta, banSkip(), 4).map(({ champ: c, s, rate }) => ({
@@ -299,7 +300,7 @@ function render() {
     if (step?.kind !== 'pick') return [];
     const team = teamOn(series, g, step.side);
     const t = stats.teams[team];
-    const filled = new Set(assignRoles(stats, picks(g, step.side)));
+    const filled = new Set(assignRoles(stats, picks(g, step.side), t));
     const roleOf = (c: string) => (t?.pools ? teamRole(t, c) : ROLES.indexOf(mainRole(stats, c)));
     return priority(t ?? meta, gone, 60).filter(p => champs.has(p.champ) && !filled.has(roleOf(p.champ))).slice(0, 4)
       .map(p => ({ c: p.champ, kind: 'pick', type: 'Priority', group: t ? `${esc(team)} priority` : `Meta priority · no team data · ${recent}`,
@@ -460,7 +461,7 @@ function render() {
     <button data-act="reset">New series</button>
     <a class="prep-link" href="./prep.html" target="fearless-prep" title="Draft prep sheet: one row of cards per game, live from this series; export to Excel">Prep sheet ↗</a>
     ${stats.source !== 'sample'
-      ? `<span class="badge" title="${stats.source === 'leaguepedia' ? 'Public build: LCK + LPL drafts from Leaguepedia (lol.fandom.com, CC BY-SA 3.0). ' : ''}${stats.games} games from ${stats.from?.slice(0, 10) ?? '?'} to ${stats.to?.slice(0, 10) ?? '?'}">${(stats.sources ?? ['GRID']).map(esc).join(' + ')} · ${stats.games} games</span>`
+      ? `<span class="badge" title="${stats.source === 'leaguepedia' ? 'Public build: LCK, LPL and Worlds drafts from Leaguepedia (lol.fandom.com, CC BY-SA 3.0). ' : ''}${stats.games} games from ${stats.from?.slice(0, 10) ?? '?'} to ${stats.to?.slice(0, 10) ?? '?'}">${(stats.sources ?? ['GRID']).map(esc).join(' + ')} · ${stats.games} games</span>`
       : `<span class="badge sample" title="Bundled sample stats, not real match data">Sample data · ${stats.games} games</span>`}
   </div>
 

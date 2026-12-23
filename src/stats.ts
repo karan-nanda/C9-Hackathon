@@ -83,7 +83,7 @@ export function nextFeatures(st: Stats, meta: TeamStats, x: NextCtx, skip: (c: s
     return best >= 0 ? best : ROLES.indexOf(mainRole(st, c));
   };
   const side = x.kind === 'pick' ? x.allies : x.enemies, sideTeam = x.kind === 'pick' ? x.team : x.enemy;
-  const filled = new Set(assignRoles(st, side));
+  const filled = new Set(assignRoles(st, side, sideTeam));
   const share = (c: string) => Math.max(0, ...side.map(a => {
     const tot = Object.values(st.roles?.[a] ?? [0]).reduce((s, n) => s + n, 0);
     return tot ? (st.duos?.[a]?.[c]?.[0] ?? 0) / tot : 0;
@@ -101,14 +101,14 @@ export function nextFeatures(st: Stats, meta: TeamStats, x: NextCtx, skip: (c: s
 }
 // Fitted by `npm run backtest` on Worlds 2025 (stats: the 2 months of league games before it);
 // tested on Worlds 2026: see the README's backtest table.
-export const NEXT_WEIGHTS: Record<'ban' | 'pick', number[]> = { ban: [0.5, 0.25, 0, 1, 1, 1, 1], pick: [0.5, 0.25, 1, 0.5, 0, 4, 2] };
+export const NEXT_WEIGHTS: Record<'ban' | 'pick', number[]> = { ban: [0.5, 0.25, 0, 1, 1, 1, 1], pick: [0, 1, 1, 1, 0, 1, 1] };
 export function rankNext(st: Stats, meta: TeamStats, x: NextCtx, skip: (c: string) => boolean, w = NEXT_WEIGHTS[x.kind], max = 5) {
   return nextFeatures(st, meta, x, skip).map(({ champ, f }) => ({ champ, f: f.map((v, i) => v * w[i]), score: f.reduce((s, v, i) => s + v * w[i], 0) }))
     .sort((a, b) => b.score - a.score).slice(0, max);
 }
 
-// Roles that play off each other, by ROLES index: top-jungle, jungle-mid, bot-support.
-export const LINKS = [[1], [0, 2], [1], [4], [3]];
+// Roles that play off each other, by ROLES index: top-jungle, top-mid, jungle-mid, bot-support.
+export const LINKS = [[1, 2], [0, 2], [1, 0], [4], [3]]; // + top-mid: Camille + Galio, side-lane dive with a roaming mid
 
 type Rec2 = { champ: string; n: number; w: number; e: number }; // e = this record's share of the score
 // Pick suggestions for the open roles: a candidate scores on its duo record with the allies
@@ -180,13 +180,13 @@ export function mainRole(st: Stats, c: string) {
 
 // Roles for a team's picks so far: the assignment (each role used once) that best fits each
 // champion's role history, so flex picks land where the rest of the draft leaves room.
+// With the team (t), its own players' history counts too: everyone plays Cassiopeia mid, but if
+// this team's mid has only ever played Galio there and its ADC has played Cass, Cass goes bot.
 // Returns a role index per champion. 5 picks = at most 120 permutations.
-export function assignRoles(st: Stats, champs: string[]): number[] {
-  const fit = (c: string, r: number) => {
-    const h = st.roles?.[c];
-    const total = h ? h.reduce((a, b) => a + b, 0) : 0;
-    return Math.log(((h?.[r] ?? 0) + 0.1) / (total + 0.5)); // smoothed share of games in role r
-  };
+export function assignRoles(st: Stats, champs: string[], t?: TeamStats): number[] {
+  const share = (h: number[] | undefined, r: number) =>
+    Math.log(((h?.[r] ?? 0) + 0.1) / ((h ? h.reduce((a, b) => a + b, 0) : 0) + 0.5)); // smoothed share of games in role r
+  const fit = (c: string, r: number) => share(st.roles?.[c], r) + (t?.pools ? share(t.pools.map(p => p[c]?.[0] ?? 0), r) : 0);
   let best: number[] = [], bestScore = -Infinity;
   const go = (i: number, used: number[], score: number) => {
     if (i === champs.length) { if (score > bestScore) { bestScore = score; best = [...used]; } return; }
@@ -211,7 +211,7 @@ export function draftOdds(st: Stats, meta: TeamStats, a: TeamStats | undefined, 
     if (s) parts.push({ e: sign * 0.5 * lo(s.wins, s.picks, 20), why: c });
   };
   pa.forEach(c => champ(c, 1)); pb.forEach(c => champ(c, -1));
-  const ra = assignRoles(st, pa), rb = assignRoles(st, pb);
+  const ra = assignRoles(st, pa, a), rb = assignRoles(st, pb, b);
   ra.forEach((r, i) => {
     const foe = pb[rb.indexOf(r)], l = foe && st.lanes?.[pa[i]]?.[foe];
     if (l) parts.push({ e: lo(l[1], l[0], 10), why: `${pa[i]} vs ${foe}` });

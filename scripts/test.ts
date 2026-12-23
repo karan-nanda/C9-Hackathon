@@ -87,6 +87,12 @@ assert.deepEqual(merged.teams['Gen.G'].champs.azir, { picks: 2, wins: 1, bans: 0
 const rs = { ...merged, roles: { varus: [3, 0, 0, 10, 0], ezreal: [0, 0, 0, 20, 0], vi: [0, 15, 0, 0, 0] } };
 assert.deepEqual(assignRoles(rs, ['varus']), [3]);
 assert.deepEqual(assignRoles(rs, ['ezreal', 'varus', 'vi']), [3, 0, 1]);
+{ // Worlds 2026, BLG: Galio + Cassiopeia. Everyone plays Cass mid, but BLG's Galio is mid-only and Viper plays Cass bot
+  const st: any = { roles: { cassiopeia: [2, 0, 166, 8, 0], galio: [20, 0, 121, 0, 0] } };
+  assert.deepEqual(assignRoles(st, ['galio', 'cassiopeia']), [0, 2]); // no team: Galio top, Cass mid
+  const blg: any = { games: 50, champs: {}, pools: [{}, {}, { galio: [3, 2], cassiopeia: [8, 5] }, { cassiopeia: [1, 1] }, {}] };
+  assert.deepEqual(assignRoles(st, ['galio', 'cassiopeia'], blg), [2, 3]); // with BLG's history: Galio mid, Cass bot
+}
 
 // lineup = most games per role over the last 10, so a one-off sub doesn't replace the starter
 const lineup = (top: string, i: number) => ({ games: [{ startedAt: `2026-01-${10 + i}`, teams: [
@@ -175,7 +181,7 @@ assert.deepEqual(partners(pr, ['jax'], () => false), []);
 {
   const ch = (picks: number, wins: number, bans: number) => ({ picks, wins, bans, early: 0 });
   const st: any = { roles: { azir: [0, 0, 9, 0, 0], orianna: [0, 0, 9, 0, 0], vi: [0, 9, 0, 0, 0], xayah: [0, 0, 0, 9, 0], rakan: [0, 0, 0, 0, 9] }, duos: { xayah: { rakan: [8, 5] } } };
-  const meta: any = { games: 100, champs: { azir: ch(30, 15, 40), orianna: ch(20, 10, 5), vi: ch(25, 12, 30), xayah: ch(10, 5, 2), rakan: ch(5, 2, 1) } };
+  const meta: any = { games: 100, champs: { azir: ch(30, 15, 40), orianna: ch(20, 10, 5), vi: ch(25, 12, 30), xayah: ch(10, 5, 2), rakan: ch(15, 7, 10) } };
   const x = (allies: string[]) => ({ pos: 0 as const, seq: 7, kind: 'pick' as const, allies, enemies: [] });
   assert.equal(rankNext(st, meta, x([]), () => false)[0].champ, 'azir'); // most present
   assert.equal(rankNext(st, meta, x(['azir']), () => false)[0].champ, 'vi'); // mid taken: no Orianna

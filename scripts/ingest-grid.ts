@@ -8,13 +8,15 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { decompress } from 'fzstd';
 import { LINKS, type Stats, type TeamStats, blank, key, phaseOf } from '../src/stats.ts';
-import { fetchLeaguepedia, fetchRosters } from './leaguepedia.ts';
+import { fetchLeaguepedia, fetchRosters, fetchWorlds } from './leaguepedia.ts';
 
 // Team renames and GRID/Leaguepedia spelling differences -> one name (keys are key()-normalized).
 const ALIAS: Record<string, string> = {
   brion: 'HANJIN BRION', oksavingsbankbrion: 'HANJIN BRION', hanjinbrion: 'HANJIN BRION',
   drx: 'Kiwoom DRX', kiwoomdrx: 'Kiwoom DRX', gengesports: 'Gen.G', nongshimredforce: 'Nongshim RedForce',
   dnfreecs: 'DN SOOPers', dnsoopers: 'DN SOOPers', bnkfearx: 'BNK FEARX', dpluskia: 'Dplus Kia',
+  // Leaguepedia's Worlds names for GRID teams
+  cloud9: 'Cloud9 Kia', teamliquid: 'Team Liquid Alienware', lyon2024americanteam: 'LYON',
 };
 export const teamName = (n: string) => ALIAS[key(n)] ?? n;
 
@@ -45,7 +47,7 @@ export function aggregate(seriesStates: any[], since = ''): Stats {
     for (const t of sides) {
       const ts = (byId[t.id] ??= { games: 0, champs: {} });
       ts.games++;
-      if (ss.league) ts.league = ss.league;
+      if (ss.league && ss.league !== 'Worlds') ts.league = ss.league; // Worlds isn't a team's home league
       if (firstId) (ts.sideGames ??= [0, 0])[pos(t)]++;
       if (t.lanePlayers?.length === 5) (recent[t.id] ??= []).push([g.startedAt ?? '', t.lanePlayers.map((p: string) => p.trim())]);
       names[t.id] = teamName(t.name);
@@ -233,10 +235,13 @@ export async function loadStates(dir: string, since = '', lpOnly = false, refres
   const lastLck = rows.filter(r => r[1].startsWith('LCK')).map(r => r[3]).sort().at(-1) ?? '';
   const lp = await fetchLeaguepedia(since, lastLck && lastLck.slice(0, 10) + 'T23:59:59Z', refresh);
   states.push(...lp);
+  // Worlds: the newest pro games, so the recent meta is the international one (Leaguepedia, CC BY-SA)
+  const worlds = (await fetchWorlds(refresh)).filter(s => s.games[0].startedAt >= (since || '2025'));
+  states.push(...worlds);
   // chronological, so each team's latest name wins
   const start = (s: any) => s.games?.[0]?.startedAt ?? '';
   states.sort((a, b) => start(a).localeCompare(start(b)));
-  return { states, lp };
+  return { states, lp, worlds };
 }
 
 export const RECENT_DAYS = 60;
@@ -245,7 +250,7 @@ if (process.argv[1]?.endsWith('ingest-grid.ts')) {
   const dir = arg('data') ?? process.env.STL_DATA_DIR ?? '../stl-hackathon-2026-grid-starter';
   const since = arg('since') ?? '';
   const lpOnly = process.argv.includes('--leaguepedia-only');
-  const { states, lp } = await loadStates(dir, since, lpOnly, process.argv.includes('--refresh'));
+  const { states, lp, worlds } = await loadStates(dir, since, lpOnly, process.argv.includes('--refresh'));
   const stats = aggregate(states, since);
   if (lpOnly) stats.source = 'leaguepedia';
   stats.sources = lpOnly ? ['Leaguepedia'] : ['GRID', 'Leaguepedia'];
@@ -267,5 +272,5 @@ if (process.argv[1]?.endsWith('ingest-grid.ts')) {
     if (stats.teams[teamName(team)] && roster.every(Boolean)) stats.teams[teamName(team)].roster = roster;
   const out = lpOnly ? 'public/stats.json' : 'public/grid-stats.json';
   writeFileSync(out, JSON.stringify(stats));
-  console.log(`GRID ${states.length - lp.length} series + Leaguepedia ${lp.length} games -> ${stats.games} games, ${Object.keys(stats.teams).length} teams -> ${out}`);
+  console.log(`GRID ${states.length - lp.length - worlds.length} series + Leaguepedia ${lp.length} league + ${worlds.length} Worlds games -> ${stats.games} games, ${Object.keys(stats.teams).length} teams -> ${out}`);
 }

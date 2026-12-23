@@ -2,7 +2,7 @@
 
 A League of Legends draft board built for **Fearless Draft** series (Cloud9 x JetBrains Hackathon 2026, Category 2).
 
-**Live demo: https://karan-nanda.github.io/C9-Hackathon/** (LCK + LPL data from Leaguepedia; see [Public demo](#public-demo)).
+**Live demo: https://karan-nanda.github.io/C9-Hackathon/** (LCK, LPL and Worlds data from Leaguepedia; see [Public demo](#public-demo)).
 
 - **Fearless series tracking**: Bo1/Bo3/Bo5. Any champion picked in an earlier game is locked for both teams.
 - **Pro draft order**: 20 steps (6 bans, 6 picks, 4 bans, 4 picks). You can skip a ban, undo, and swap sides for each game.
@@ -30,7 +30,7 @@ The "Likely ban" and "Likely pick" chips come from a small scoring model (`rankN
 | meta | how often everyone bans / picks it in the last 2 months |
 | hot | its total presence (picks + bans) in the last 2 months: a high-ban champion left open gets picked |
 | enemy | bans only: how often the enemy plays it |
-| pair | usual lane partner of a champion already locked (Xayah → Rakan, Lucian → Milio) |
+| pair | usual partner of a champion already locked, in a linked role: top–jungle, top–mid, jungle–mid, bot–support (Xayah → Rakan, Lucian → Milio, Camille → Galio) |
 | open | its role is still open |
 
 **How it was tested** (`npm run backtest`, [scripts/backtest.ts](scripts/backtest.ts)):
@@ -45,23 +45,23 @@ The "Likely ban" and "Likely pick" chips come from a small scoring model (`rankN
 | random | 1.0% | 3.0% | 4.9% |
 | team habit only | 4.3% | 8.4% | 11.5% |
 | meta only (last 2 months) | 12.6% | 27.2% | 34.2% |
-| **model** | **14.9%** | **32.2%** | **43.4%** |
+| **model** | **15.1%** | **31.9%** | **42.8%** |
 
 | Worlds 2026, 980 picks | top-1 | top-3 | top-5 |
 |---|---|---|---|
 | random | 1.0% | 3.1% | 5.2% |
 | team habit only | 1.8% | 4.6% | 8.2% |
 | meta only (last 2 months) | 8.7% | 18.8% | 25.3% |
-| **model** | **18.6%** | **34.3%** | **47.7%** |
+| **model** | **20.5%** | **36.7%** | **47.8%** |
 
 With about 100 champions available at each step, the real ban is one of the model's top 3 about a third of the time, and the real pick is in its top 5 almost half the time. That's about 10 times better than random, and better than either meta or team habit alone.
 
 Two findings shaped the app:
 
 - **Team habits on their own predict poorly at Worlds.** Teams draft against an unfamiliar field, and the habit data goes stale quickly. That's why the chips now use the model instead of raw habits.
-- **Lane partners and the open roles are the strongest pick signals.** The "pair" and "open" weights are the largest of the seven.
+- **Which roles are still open is a key pick signal.** It's worked out from the team's own players as well as everyone's history. Bilibili Gaming's Galio + Cassiopeia at Worlds 2026 was Galio mid and Viper on Cass bot, although Cass is played mid 95% of the time overall. Using the team's history raised the top-3 pick hit rate from 34% to 36.5%.
 
-First picks are easier to call than second-phase picks: 37% vs 30% top-3.
+First-phase picks are easier to call than second-phase picks.
 
 The backtest only prints these numbers. It writes nothing derived from the data to disk. Worlds drafts come from Leaguepedia (CC BY-SA 3.0).
 
@@ -70,7 +70,7 @@ The backtest only prints these numbers. It writes nothing derived from the data 
 The stats combine two sources:
 
 - **GRID** (official hackathon data): LCS, LEC and LTA for 2025–2026, plus LCK for 2025. Each game has its full 20-action draft. GRID doesn't record roles, so the ingest works them out: the jungler has the most jungle-monster kills, the support has the fewest minion kills, and top, mid and bot come from where players are at their first level-ups.
-- **[Leaguepedia](https://lol.fandom.com)** ([CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/)): LPL, plus LCK after GRID's coverage ends. It's fetched from the public Cargo API and cached in `data/leaguepedia.json`. Pass `--refresh` to fetch it again.
+- **[Leaguepedia](https://lol.fandom.com)** ([CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/)): LPL, plus LCK after GRID's coverage ends, plus Worlds 2025–2026. Worlds games are the newest pro games, so the "recent meta" (the last 2 months of data) reflects the Worlds meta. It's fetched from the public Cargo API and cached in `data/leaguepedia.json`. Pass `--refresh` to fetch it again.
 
 1. Clone the data repo **next to** this project, not inside it:
    ```sh
@@ -90,7 +90,7 @@ The stats combine two sources:
 
 The [live demo](https://karan-nanda.github.io/C9-Hackathon/) is deployed to GitHub Pages by [.github/workflows/pages.yml](.github/workflows/pages.yml) on every push to `main`. It contains **no GRID data**: GitHub Actions builds it from the repo, where `grid-stats.json` never exists, and the workflow fails if that file shows up in the build.
 
-The demo runs on `public/stats.json`, which holds LCK and LPL drafts (2025–2026) from Leaguepedia only, under [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/). To rebuild it without reading any GRID data:
+The demo runs on `public/stats.json`, which holds LCK, LPL and Worlds drafts (2025–2026) from Leaguepedia only, under [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/). To rebuild it without reading any GRID data:
 
 ```sh
 npm run ingest -- --leaguepedia-only   # writes public/stats.json
