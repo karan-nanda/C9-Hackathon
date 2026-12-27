@@ -171,7 +171,7 @@ assert.deepEqual(partners(pr, ['jax'], () => false), []);
   const good: any = { games: 50, champs: { x: ch(50, 35) } }, bad: any = { games: 50, champs: { x: ch(50, 15) } };
   assert.equal(draftOdds(st, meta, undefined, undefined, [], []).p, 0.5); // nothing known: coin flip
   const form = draftOdds(st, meta, good, bad, [], []).p;
-  assert.ok(form > 0.5 && form < 0.75); // stronger team favoured, smoothed
+  assert.equal(form, 0.5); // empty draft: team strength alone doesn't move it
   const draft = draftOdds(st, meta, good, bad, ['a'], ['b']);
   assert.ok(draft.p > form); // better champ + lane win pushes it further
   assert.equal(draft.parts[0].why, 'a vs b'); // biggest factor first

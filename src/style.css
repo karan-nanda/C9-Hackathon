@@ -361,3 +361,4 @@ button:disabled { opacity: .4; }
   .title { min-width: 0; }
   .coach { grid-template-columns: 1fr; }
 }
+.badge.replay { color: var(--teal); border-color: var(--teal); }

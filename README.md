@@ -10,6 +10,8 @@ A League of Legends draft board built for **Fearless Draft** series (Cloud9 x Je
 - **Matchups**: hover a champion to see its record against the enemy's current picks, or its best and worst matchups.
 - The series saves in your browser (localStorage).
 - **Draft tracker** (`drafts.html`): every pro draft in the data, by region. Filter by split, patch, team and opponent. Group by split and week, patch, or opponent. Drafts are shown as series (G1, G2, …) with the score. An overview shows the most contested champions, priority picks vs saved-for-last, risers and fallers between patches, and common duos.
+  - **Scouting report:** pick a team to see each player's comfort picks (with the current lineup), what opponents ban against them, and their record by side, by game number and after a win or a loss. It can be printed.
+  - **Series replay:** Replay ▶ on any series opens it on the board. Next ▶ plays each real ban and pick, with the model's Likely chips shown just before, and counts how often the model's top 4 called it.
 
 ## Run
 

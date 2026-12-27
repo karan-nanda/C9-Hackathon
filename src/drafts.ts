@@ -3,14 +3,15 @@
 import './style.css';
 import './prep.css';
 import { type Champ, loadChamps } from './champs.ts';
-import { type Draft, type Stats } from './stats.ts';
+import { type Draft, type SeriesGame, type Stats, withSeries } from './stats.ts';
 
 type View = { region: string; split: string; patch: string; team: string; opp: string; group: 'week' | 'patch' | 'opp' };
 const KEY = 'fearless-tracker-v1';
 const app = document.querySelector<HTMLDivElement>('#app')!;
 let champs = new Map<string, Champ>();
-type Game = Draft & { sid: number; game: number }; // sid = series id, game = 1, 2, 3…
+type Game = SeriesGame;
 let drafts: Game[] = [];
+let rosters: Record<string, string[]> = {}; // team -> current lineup, top..support
 let view: View = { region: '', split: '', patch: '', team: '', opp: '', group: 'week', ...JSON.parse(localStorage.getItem(KEY) ?? '{}') };
 
 const esc = (s: string) => s.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -23,6 +24,46 @@ const icon = (k: string) => {
 const select = (name: keyof View, all: string, opts: string[], label = (o: string) => o, allValue = '') =>
   `<select data-v="${name}" aria-label="${name}"><option value="${allValue}">${all}</option>${opts.map(o =>
     `<option value="${esc(o)}" ${o === view[name] ? 'selected' : ''}>${esc(label(o))}</option>`).join('')}</select>`;
+
+const ROLES = ['Top', 'Jungle', 'Mid', 'Bot', 'Support'];
+const wl = (w: number, n: number) => `${w}-${n - w}`;
+
+// Scouting report on one team over the drafts shown: each player's comfort picks (by role, with the
+// current lineup's names), what opponents ban against them, and their record by side and game number.
+function scout(ds: Game[], team: string) {
+  const mine = ds.map(d => ({ d, s: (d.teams[0] === team ? 0 : 1) as 0 | 1 }));
+  const won = (x: { d: Draft; s: 0 | 1 }) => x.d.win === x.s;
+  if (!mine.length) return '';
+  const top = (m: Record<string, [number, number]>, k: number) => Object.entries(m).sort((a, b) => b[1][0] - a[1][0]).slice(0, k);
+  const li = (k: string, v: string) => `<li>${icon(k)}<span>${esc(champs.get(k)?.name ?? k)}</span><b>${v}</b></li>`;
+  // comfort: picks[s] is in role order when roles are known (all but a couple of games)
+  const pools = ROLES.map((_, r) => {
+    const m: Record<string, [number, number]> = {};
+    for (const x of mine) { const c = x.d.picks[x.s][r]; if (!c) continue; const e = (m[c] ??= [0, 0]); e[0]++; if (won(x)) e[1]++; }
+    return m;
+  });
+  const vsBans: Record<string, [number, number]> = {};
+  for (const x of mine) for (const c of x.d.bans[1 - x.s]) (vsBans[c] ??= [0, 0])[0]++;
+  // record lines: [label, wins, games]
+  const rec = (label: string, xs: typeof mine) => [label, xs.filter(won).length, xs.length] as const;
+  const bySeries = new Map<number, typeof mine>();
+  for (const x of mine) bySeries.set(x.d.sid, [...(bySeries.get(x.d.sid) ?? []), x]);
+  const after = (lost: boolean) => [...bySeries.values()].flatMap(xs => xs.filter((x, i) => i > 0 && won(xs[i - 1]) !== lost));
+  const games = Math.max(...mine.map(x => x.d.game));
+  const records = [rec('Overall', mine), rec('Blue side', mine.filter(x => x.s === 0)), rec('Red side', mine.filter(x => x.s === 1)),
+    ...Array.from({ length: Math.min(games, 5) }, (_, i) => rec(`Game ${i + 1}`, mine.filter(x => x.d.game === i + 1))),
+    rec('After a win', after(false)), rec('After a loss', after(true))].filter(r => r[2]);
+  const roster = rosters[team] ?? [];
+  return `<section class="t-scout"><h2 class="display">Scouting report · ${esc(team)} <small>${mine.length} games, ${bySeries.size} series</small>
+    <button class="btn" data-act="print">Print</button></h2><div class="t-cards">
+    ${pools.map((m, r) => `<div class="t-card"><h3>${ROLES[r]}${roster[r] ? ` · <span class="t-player">${esc(roster[r])}</span>` : ''}</h3>
+      <ol>${top(m, 5).map(([c, [n, w]]) => li(c, `${n} · ${wl(w, n)}`)).join('')}</ol></div>`).join('')}
+    <div class="t-card" title="What opponents ban against them: share of their games"><h3>Banned against them</h3>
+      <ol>${top(vsBans, 5).map(([c, [n]]) => li(c, `${Math.round((100 * n) / mine.length)}%`)).join('')}</ol></div>
+    <div class="t-card" title="Game number in the series; after a win / loss = the next game of the same series"><h3>Record</h3>
+      <ol>${records.map(([l, w, n]) => `<li><span>${l}</span><b>${wl(w, n)}</b><small>${Math.round((100 * w) / n)}%</small></li>`).join('')}</ol></div>
+  </div></section>`;
+}
 
 // Patch-stats overview over the drafts shown (layout idea from drafter.lol's stats page; numbers
 // are ours, from pro games). With a team picked, only that team's own picks and bans count.
@@ -120,7 +161,9 @@ function render() {
     const won = (t: string) => ss.filter(d => d.teams[d.win] === t).length;
     const name = (t: string) => `<b class="${won(t) > won(t === a ? b : a) ? 'won' : ''} ${t === view.team ? 'me' : ''}">${esc(t)}</b>`;
     return `<tr class="t-series"><td colspan="6">${name(a)} <span class="t-score">${won(a)} – ${won(b)}</span> ${name(b)}
-      <small>${ss[0].at.slice(0, 10)} · ${esc(uniq(ss.map(d => d.patch)).join(', '))}</small></td></tr>`;
+      <small>${ss[0].at.slice(0, 10)} · ${esc(uniq(ss.map(d => d.patch)).join(', '))}</small>
+      <a class="t-replay" href="./index.html?replay=${encodeURIComponent(drafts[ss[0].sid].at)}" target="fearless-board"
+        title="Open this series on the draft board and step through the real draft, with the model's predictions">Replay ▶</a></td></tr>`;
   };
   const row = (d: Game) => {
     const team = (s: 0 | 1) => `<b class="${s ? 'red' : 'blue'} ${d.win === s ? 'won' : ''} ${d.teams[s] === view.team ? 'me' : ''}"
@@ -152,6 +195,7 @@ function render() {
       ${g === 'opp' && !view.team ? 'disabled' : ''}>${{ week: 'Split · week', patch: 'Patch', opp: 'Opponent (pick a team)' }[g]}</option>`).join('')}</select></label>
     <span class="t-count">${record(shown)}${view.team ? ` · ${esc(view.team)}` : ''}</span>
   </div>
+  ${view.team ? scout(shown, view.team) : ''}
   ${overview(shown, view.team)}
   ${[...groups].map(([g, sss]) => `<section class="t-group">
     <h2 class="display">${esc(g)} <small>${sss.length} series · ${record(sss.flat())}</small></h2>
@@ -160,6 +204,7 @@ function render() {
 }
 
 app.addEventListener('click', e => {
+  if ((e.target as HTMLElement).closest('[data-act=print]')) return print();
   const r = (e.target as HTMLElement).closest<HTMLElement>('[data-region]')?.dataset.region;
   if (r) { view = { ...view, region: r, split: '', patch: '', team: '', opp: '' }; render(); }
 });
@@ -179,14 +224,8 @@ async function loadStats(): Promise<Stats> {
 Promise.all([loadChamps(), loadStats()])
   .then(([m, st]) => {
     champs = m;
-    // series: the same two teams again within 8h (data is per game; Bo3/Bo5 games are hours apart)
-    const last: Record<string, Game> = {};
-    drafts = (st.drafts ?? []).map((d, i) => {
-      const pair = [...d.teams].sort().join('|');
-      const prev = last[pair];
-      const same = prev && Date.parse(d.at) - Date.parse(prev.at) < 8 * 36e5;
-      return (last[pair] = { ...d, sid: same ? prev.sid : i, game: same ? prev.game + 1 : 1 });
-    });
+    drafts = withSeries(st.drafts ?? []);
+    rosters = Object.fromEntries(Object.entries(st.teams).map(([t, s]) => [t, s.roster ?? []]));
     if (!drafts.length) app.textContent = 'No drafts in the stats file: rerun npm run ingest.';
     else render();
   })

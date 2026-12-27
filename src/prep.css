@@ -114,3 +114,18 @@
 .t-card li img + img { margin-left: -4px; }
 .t-card li span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .t-card li b { color: var(--gold); font-weight: 600; white-space: nowrap; }
+.t-scout { margin-top: 14px; }
+.t-scout h2 { display: flex; align-items: center; gap: 10px; margin: 0; font-size: 14px; color: var(--gold); }
+.t-scout h2 small { color: var(--dim); font-family: system-ui, sans-serif; letter-spacing: 0; text-transform: none; }
+.t-scout h2 .btn { margin-left: auto; font-family: system-ui, sans-serif; text-transform: none; letter-spacing: 0; }
+.t-player { color: var(--teal); text-transform: none; }
+.t-card li small { width: 34px; text-align: right; color: var(--dim); }
+.t-replay { float: right; font-size: 12px; color: var(--teal); text-decoration: none; }
+.t-replay:hover { text-decoration: underline; }
+@media print {
+  body { background: #fff; }
+  #app * { color: #000 !important; background: none !important; box-shadow: none !important; }
+  .t-regions, .t-filters, .btn, .t-replay, .prep-top .p-spacer + a { display: none !important; }
+  .t-card, .t-table td, .t-table th { border-color: #ccc !important; }
+  .t-scout, .t-card, .t-table tbody { break-inside: avoid; }
+}

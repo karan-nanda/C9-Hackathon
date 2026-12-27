@@ -1,6 +1,6 @@
 import './style.css';
 import { ORDER, type Game, type Series, type Side, act, fearlessLocked, firstSide, newGame, order, newSeries, picks, teamOn, unavailable } from './draft.ts';
-import { ROLES, type ChampStat, type Stats, type TeamStats, assignRoles, bestWith, draftOdds, duoPicks, key, partners, laneMatchups, mainRole, metaBans, metaFor, phaseOf, priority, rankNext } from './stats.ts';
+import { ROLES, type ChampStat, type Draft, type Stats, type TeamStats, withSeries, assignRoles, bestWith, draftOdds, duoPicks, key, partners, laneMatchups, mainRole, metaBans, metaFor, phaseOf, priority, rankNext } from './stats.ts';
 
 type Champ = { name: string; img: string; splash: string; tags: string[] };
 const DD = 'https://ddragon.leagueoflegends.com';
@@ -26,6 +26,9 @@ let focus: string | null = null; // last hovered champion, shown in the intel pa
 let fresh = -1; // action index just locked: plays the lock-in animation once
 let shownGame = -1; // replay the slide-in only when the game changes
 let turnStart = Date.now();
+// Replay of a real series from the tracker (?replay=<game 1 start>): Next plays the real action;
+// hits counts how often it was among the model's Likely chips shown just before.
+let replay: { real: (string | null)[][]; likely: string[]; hits: number; n: number } | null = null;
 let moreOpen = false; // "+N" list of every recommendation, opens above the strip; closed on lock, undo, game switch, Escape
 
 const esc = (s: string) => s.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -72,7 +75,39 @@ async function load() {
     const busiest = Object.entries(stats.teams).sort((a, b) => b[1].games - a[1].games).map(([t]) => t);
     if (busiest.length > 1) series = newSeries(series.bestOf, [busiest[0], busiest[1]]);
   }
+  const rp = new URLSearchParams(location.search).get('replay');
+  if (rp) {
+    const all = withSeries(stats.drafts ?? []);
+    const g1 = all.find(d => d.at === rp);
+    if (g1) startReplay(all.filter(d => d.sid === g1.sid));
+    window.history.replaceState(null, '', location.pathname); // a reload keeps the series, not a second import
+  }
   render();
+}
+
+// A tracker series as a board series plus each game's real 20 actions in its draft order.
+// Picks go by their recorded slot (1-10 across both teams). ponytail: a ban the data lacks (no
+// ban / not recorded) shifts that side's later bans one step early; the tail becomes a skipped ban.
+function startReplay(ds: Draft[]) {
+  archive();
+  const teams = [...ds[0].teams] as [string, string];
+  series = newSeries(ds.length > 3 ? 5 : ds.length > 1 ? 3 : 1, teams);
+  const real = ds.map((d, i) => {
+    const g = series.games[i];
+    g.blue = teams.indexOf(d.teams[0]) as 0 | 1;
+    g.first = teams.indexOf(d.teams[d.first]) as 0 | 1;
+    const bySlot: Record<number, string> = {};
+    d.picks.forEach((ps, s) => ps.forEach((c, j) => { if (d.slot?.[s][j]) bySlot[d.slot[s][j]] = c; }));
+    const n = { ban: [0, 0], pick: [0, 0] };
+    let slot = 0;
+    return order(g).map(st => {
+      const s = st.side === 'blue' ? 0 : 1, k = n[st.kind][s]++;
+      if (st.kind === 'ban') return d.bans[s][k] ?? null;
+      return bySlot[++slot] ?? d.picks[s][k] ?? null;
+    });
+  });
+  replay = { real, likely: [], hits: 0, n: 0 };
+  selected = null; shownGame = -1; turnStart = Date.now();
 }
 
 function render() {
@@ -341,13 +376,18 @@ function render() {
     if (!left(1)) moreOpen = false;
     const groups = lists.filter(l => l.length).map(l => `<section><h4>${l[0].group}</h4><div>${l.map(r => chip(r, true)).join('')}</div></section>`).join('');
     const team = step ? teamOn(series, g, step.side) : '';
+    if (replay) replay.likely = step ? predict().map(r => r.c) : [];
+    const real = replay?.real[series.current];
+    const next = !replay || !real ? '' : step && real[at] !== undefined
+      ? `<button class="lockin display ${step.kind} next" data-act="next" title="Play the real ${step.kind} from this series">Next ▶</button>`
+      : series.current + 1 < replay.real.length ? '<button class="lockin display next" data-act="next">Next game ▶</button>' : '';
     return `<div class="strip">
       <div class="who ${step?.side ?? ''}" title="${esc(team)}">${step ? `<small>${step.kind === 'ban' ? 'Ban' : 'Pick'} for</small><b>${esc(team)}</b>` : `<small>Draft complete</small><b>Game ${series.current + 1}</b>`}</div>
       <div class="row">${!step ? odds.why.map(x => `<span class="why ${x.side}" title="Biggest factors behind the draft win odds (points ≈ percentage points)">${x.text}</span>`).join('') : shown.length ? shown.map(r => chip(r)).join('')
         : '<p class="none">No suggestions: no data for this team</p>'}</div>
       ${left(1) ? `<button class="more${left(3) ? '' : ' no3'}${left(2) ? '' : ' no2'}" data-act="more" aria-expanded="${moreOpen}"
         title="All ${all.length} suggestions, grouped by reason">+<b class="m3">${left(3)}</b><b class="m2">${left(2)}</b><b class="m1">${left(1)}</b></button>` : ''}
-      ${step ? `<button class="lockin display ${step.kind}" data-act="lock" ${selected ? '' : 'disabled'}>${step.kind === 'ban' ? 'Ban' : 'Lock In'}</button>` : ''}
+      ${next}${step && !next ? `<button class="lockin display ${step.kind}" data-act="lock" ${selected ? '' : 'disabled'}>${step.kind === 'ban' ? 'Ban' : 'Lock In'}</button>` : ''}
       <div class="turnbtns">
         <button class="undo" data-act="undo" ${at ? '' : 'disabled'} title="Undo the last ban or pick">Undo</button>
         ${step?.kind === 'ban' ? '<button class="skip" data-act="skip" title="Skip this ban: no champion is banned">Skip ban</button>' : ''}
@@ -368,11 +408,11 @@ function render() {
     </button><button class="hdel" data-del="${i}" aria-label="Delete this series" title="Delete">×</button></li>`;
   }).join('');
 
-  // Draft win odds for blue, from team form plus everything locked so far; tooltip = biggest factors.
+  // Draft win odds for blue, from the picks locked so far (50/50 before any pick); tooltip = biggest factors.
   const odds = (() => {
     const [bt, rt] = (['blue', 'red'] as const).map(sd => teamOn(series, g, sd));
     const { p, parts } = draftOdds(stats, meta, stats.teams[bt], stats.teams[rt], picks(g, 'blue'), picks(g, 'red'));
-    const nm = (w: string) => w === 'team form' ? w : w.replace(/[a-z0-9]+/g, c => champs.has(c) ? nameOf(c) : c);
+    const nm = (w: string) => w.replace(/[a-z0-9]+/g, c => champs.has(c) ? nameOf(c) : c);
     const top = parts.slice(0, 5).map(x => ({ side: x.e > 0 ? 'blue' : 'red', text: `${esc(x.e > 0 ? bt : rt)} +${Math.round(Math.abs(x.e) * 25)} · ${esc(nm(x.why))}` }));
     const b = Math.round(p * 100);
     return { why: top, bar: `<div class="odds" title="Draft win odds (rough estimate)\n${top.map(x => x.text).join('\n')}">
@@ -462,6 +502,8 @@ function render() {
   </div>
 
   <div class="bar">
+    ${replay ? `<span class="badge replay" title="Real bans and picks that were in the model's top 4 (the Likely chips, see +N) just before they happened">Replay · model's top 4 called ${replay.hits} of ${replay.n}${replay.n ? ` (${pct(replay.hits, replay.n)})` : ''}</span>
+      <button data-act="endreplay" title="Stop the replay: keep the board, draft freely">End replay</button>` : ''}
     <span class="spacer"></span>
     ${teamSelect(0)} vs ${teamSelect(1)}
     <select data-bo aria-label="Best of">${[1, 3, 5].map(n => `<option value="${n}" ${n === series.bestOf ? 'selected' : ''}>Bo${n}</option>`).join('')}</select>
@@ -574,6 +616,15 @@ app.addEventListener('click', e => {
   }
   else if (d.act === 'more') moreOpen = !moreOpen;
   else if (d.act === 'lock') return lock(selected);
+  else if (d.act === 'next' && replay) {
+    const c = replay.real[series.current]?.[g.actions.length];
+    if (c !== undefined && order(g)[g.actions.length]) {
+      if (c) { replay.n++; if (replay.likely.includes(c)) replay.hits++; }
+      return lock(c && !unavailable(series).has(c) ? c : null); // null: a skipped ban
+    }
+    series.current++; selected = null; turnStart = Date.now();
+  }
+  else if (d.act === 'endreplay') replay = null;
   else if (d.act === 'skip') return lock(null);
   else if (d.act === 'undo') { g.actions.pop(); selected = null; moreOpen = false; turnStart = Date.now(); }
   else if (d.act === 'swap') { g.first ??= g.blue; g.blue = (1 - g.blue) as 0 | 1; }
@@ -581,6 +632,7 @@ app.addEventListener('click', e => {
   else if (d.act === 'reset') {
     if (!confirm('Save this series and start a new one?')) return;
     archive();
+    replay = null;
     series = newSeries(series.bestOf, series.teams);
     selected = null; shownGame = -1; turnStart = Date.now();
   }
@@ -589,6 +641,7 @@ app.addEventListener('click', e => {
     const [h] = history.splice(+d.load, 1);
     archive();
     series = h.series;
+    replay = null;
     selected = null; shownGame = -1; turnStart = Date.now();
   }
   // remove one saved series (the current series is untouched)
@@ -600,6 +653,7 @@ app.addEventListener('click', e => {
   else if (d.act === 'wipe') {
     if (!confirm('Delete ALL saved series and the current one, and start over?')) return;
     history = [];
+    replay = null;
     series = newSeries(series.bestOf, series.teams);
     selected = null; shownGame = -1; turnStart = Date.now();
   }

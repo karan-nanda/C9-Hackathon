@@ -37,6 +37,18 @@ export type Stats = {
 // 1-10 across both teams (0 = unknown). week = calendar week of the split (1 = its first).
 export type Draft = { at: string; league: string; split: string; patch: string; week: number;
   teams: [string, string]; win: 0 | 1; first: 0 | 1; bans: [string[], string[]]; picks: [string[], string[]]; slot: [number[], number[]] };
+// Drafts (oldest first) numbered into series: the same two teams again within 8h is the next game
+// (the data is per game; games of a Bo3/Bo5 are hours apart). sid = index of the series' game 1.
+export type SeriesGame = Draft & { sid: number; game: number };
+export function withSeries(ds: Draft[]): SeriesGame[] {
+  const last: Record<string, SeriesGame> = {};
+  return ds.map((d, i) => {
+    const pair = [...d.teams].sort().join('|');
+    const prev = last[pair];
+    const same = prev && Date.parse(d.at) - Date.parse(prev.at) < 8 * 36e5;
+    return (last[pair] = { ...d, sid: same ? prev.sid : i, game: same ? prev.game + 1 : 1 });
+  });
+}
 
 // The meta to judge a draft by: the teams' own league's recent games when both share one, that
 // league's data is current (window within 45 days of the newest) and big enough (100+ games),
@@ -218,15 +230,14 @@ export function assignRoles(st: Stats, champs: string[], t?: TeamStats): number[
 }
 
 // Draft win odds for team A vs team B from what's locked so far, as log-odds summed over:
-// team form (all their games), each pick's recent-meta win rate (half weight: a win rate
-// also reflects who played it), lane matchups between same-role picks, and lane-partner duos.
-// Every record is pulled toward 50% so small samples barely move it. Empty draft = team form only.
+// the draft only: each pick's recent-meta win rate (half weight: a win rate also reflects
+// who played it), lane matchups between same-role picks, and lane-partner duos. Team strength
+// is left out on purpose, so an empty draft is 50/50; bans count through the picks they deny.
+// Every record is pulled toward 50% so small samples barely move it. a/b only map picks to roles.
 // ponytail: naive additive model, not fitted to results; fit weights on past drafts if it matters.
 export function draftOdds(st: Stats, meta: TeamStats, a: TeamStats | undefined, b: TeamStats | undefined, pa: string[], pb: string[]) {
   const lo = (w: number, n: number, k: number) => Math.log((w + k) / (n - w + k));
   const parts: { e: number; why: string }[] = [];
-  const form = (t?: TeamStats) => t ? lo(Object.values(t.champs).reduce((s, c) => s + c.wins, 0) / 5, t.games, 10) : 0;
-  parts.push({ e: form(a) - form(b), why: 'team form' });
   const champ = (c: string, sign: number) => {
     const s = meta.champs[c];
     if (s) parts.push({ e: sign * 0.5 * lo(s.wins, s.picks, 20), why: c });
