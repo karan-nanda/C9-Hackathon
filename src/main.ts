@@ -235,14 +235,17 @@ function render() {
     title: `${esc(nameOf(c))}: banned ${s.bans}×, picked ${s.picks}× (won ${s.wins}) in ${Math.round(s.bans / rate)} games ${recent}` }));
 
   // Likely next action for the team on the clock: the rankNext model (stats.ts), backtested on
-  // Worlds 2026: the real ban is in its top 3 32% of the time, the real pick 34%.
+  // Worlds 2026: the real ban is in its top 3 45% of the time, the real pick 42%.
   // The chip's reason is the feature that adds most to the champion's score.
   const predict = (): Rec[] => {
     if (!step) return [];
     const team = teamOn(series, g, step.side), enemy = teamOn(series, g, enemyOf(step.side));
     const ban = step.kind === 'ban';
     const x = { team: stats.teams[team], enemy: stats.teams[enemy], pos: (step.side === firstSide(g) ? 0 : 1) as 0 | 1, seq: at + 1,
-      kind: step.kind, allies: picks(g, step.side), enemies: picks(g, enemyOf(step.side)) };
+      kind: step.kind, allies: picks(g, step.side), enemies: picks(g, enemyOf(step.side)),
+      // this team's bans in earlier games of the series: teams re-ban across a series
+      again: series.games.slice(0, series.current).flatMap(pg => pg.actions.filter((c, i): c is string =>
+        !!c && order(pg)[i].kind === 'ban' && teamOn(series, pg, order(pg)[i].side) === team)) };
     const share = (c: string, f: (s: ChampStat) => number) => pct(meta.champs[c] ? f(meta.champs[c]) : 0, meta.games);
     const reasons = (c: string) => [
       `${esc(team)}'s usual ${ban ? 'ban' : 'pick'} here`,
@@ -251,13 +254,17 @@ function render() {
       `in ${share(c, s => s.picks + s.bans)} of drafts lately`,
       `${esc(enemy)} plays it`,
       `usual lane partner of ${ban ? 'their' : 'your'} pick`,
+      `fills ${ban ? 'their' : 'your'} open role`,
+      `a usual ${ban ? 'ban' : 'pick'} at this point of the draft`,
+      `${esc(team)} banned it earlier in the series`,
+      ban ? 'the usual answer to your pick' : `the usual answer to ${esc(enemy)}'s laner`,
     ];
     return rankNext(stats, meta, x, c => gone.has(c) || !champs.has(c), undefined, 4).map(p => {
-      const top = p.f.slice(0, 6).reduce((b, v, i, a) => (v > a[b] ? i : b), 0);
+      const top = p.f.reduce((b, v, i, a) => (i !== 6 && v > a[b] ? i : b), 0); // 'open role' is never the headline
       const all = reasons(p.champ);
       return { c: p.champ, kind: step.kind, type: `Likely ${step.kind}`, group: `Likely ${step.kind} · ${esc(team)} · prediction model`,
         why: all[top], long: all.filter((_, i) => p.f[i] > 0).join(' · '),
-        title: `Prediction model (backtested on Worlds 2026: real ${step.kind} in its top 3 ${ban ? '32' : '34'}% of the time). ${esc(nameOf(p.champ))}: ${all.filter((_, i) => p.f[i] > 0).join('; ')}` };
+        title: `Prediction model (backtested on Worlds 2026: real ${step.kind} in its top 3 ${ban ? '45' : '42'}% of the time). ${esc(nameOf(p.champ))}: ${all.filter((_, i) => p.f[i] > 0).join('; ')}` };
     });
   };
 
@@ -460,6 +467,7 @@ function render() {
     <select data-bo aria-label="Best of">${[1, 3, 5].map(n => `<option value="${n}" ${n === series.bestOf ? 'selected' : ''}>Bo${n}</option>`).join('')}</select>
     <button data-act="reset">New series</button>
     <a class="prep-link" href="./prep.html" target="fearless-prep" title="Draft prep sheet: one row of cards per game, live from this series; export to Excel">Prep sheet ↗</a>
+    <a class="prep-link" href="./drafts.html" target="fearless-drafts" title="Every pro draft in the data, by region: split, week, patch and opponent">Draft tracker ↗</a>
     ${stats.source !== 'sample'
       ? `<span class="badge" title="${stats.source === 'leaguepedia' ? 'Public build: LCK, LPL and Worlds drafts from Leaguepedia (lol.fandom.com, CC BY-SA 3.0). ' : ''}${stats.games} games from ${stats.from?.slice(0, 10) ?? '?'} to ${stats.to?.slice(0, 10) ?? '?'}">${(stats.sources ?? ['GRID']).map(esc).join(' + ')} · ${stats.games} games</span>`
       : `<span class="badge sample" title="Bundled sample stats, not real match data">Sample data · ${stats.games} games</span>`}

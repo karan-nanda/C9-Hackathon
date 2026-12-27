@@ -3,7 +3,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 
 const API = 'https://lol.fandom.com/api.php';
-const FIELDS = ['SG.DateTime_UTC=date', 'SG.Tournament=tournament', 'PB.Team1', 'PB.Team2', 'PB.Winner',
+const FIELDS = ['SG.DateTime_UTC=date', 'SG.Tournament=tournament', 'SG.Patch=patch', 'PB.Team1', 'PB.Team2', 'PB.Winner',
   'PB.Team1PicksByRoleOrder=roles1', 'PB.Team2PicksByRoleOrder=roles2',
   ...[1, 2].flatMap(t => [1, 2, 3, 4, 5].flatMap(i => [`PB.Team${t}Ban${i}`, `PB.Team${t}Pick${i}`]))];
 
@@ -48,7 +48,7 @@ async function cached(name: string, extra: Record<string, string>, refresh: bool
 
 // lckAfter: only take LCK games after this date (earlier LCK comes from GRID).
 export async function fetchLeaguepedia(since: string, lckAfter: string, refresh = false) {
-  const rows = await cached('leaguepedia', {
+  const rows = await cached('leaguepedia-v2', { // v2: + patch
     tables: 'PicksAndBansS7=PB,ScoreboardGames=SG', join_on: 'PB.GameId=SG.GameId',
     fields: FIELDS.join(','), order_by: 'SG.DateTime_UTC',
   }, refresh);
@@ -77,7 +77,7 @@ export async function fetchRosters(refresh = false) {
 
 // Worlds (main event + play-in), for the backtest's held-out test set; cached in data/ like the rest.
 export async function fetchWorlds(refresh = false) {
-  const rows = await cached('leaguepedia-worlds', {
+  const rows = await cached('leaguepedia-worlds-v2', {
     tables: 'PicksAndBansS7=PB,ScoreboardGames=SG', join_on: 'PB.GameId=SG.GameId',
     fields: FIELDS.join(','), order_by: 'SG.DateTime_UTC', where: `SG.Tournament LIKE 'Worlds 202%'`,
   }, refresh);
@@ -95,8 +95,10 @@ export function toState(r: any) {
     })))).filter(a => a.draftable.name && a.draftable.name !== 'None');
   return {
     league: r.league,
+    split: r.tournament, // e.g. "LCK 2025 Rounds 1-2", "Worlds 2025 Main Event"
     games: [{
       startedAt: r.startedAt,
+      patch: r.patch ?? '',
       draftActions,
       teams: ([1, 2] as const).map(n => ({
         id: team(n), name: team(n), won: r.Winner === String(n), side: n === 1 ? 'blue' : 'red',

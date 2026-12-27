@@ -23,7 +23,7 @@ export const teamName = (n: string) => ALIAS[key(n)] ?? n;
 const EARLY = 12; // sequence 1-12 = first ban phase + first pick phase
 
 export function aggregate(seriesStates: any[], since = ''): Stats {
-  const out: Stats = { source: 'grid', generatedAt: new Date().toISOString(), games: 0, global: { games: 0, champs: {} }, teams: {}, matchups: {}, roles: {}, lanes: {}, synergy: {}, duos: {} };
+  const out: Stats = { source: 'grid', generatedAt: new Date().toISOString(), games: 0, global: { games: 0, champs: {} }, teams: {}, matchups: {}, roles: {}, lanes: {}, synergy: {}, duos: {}, drafts: [] };
   const byId: Record<string, TeamStats> = {};
   const names: Record<string, string> = {}; // team id -> latest name (input is chronological)
   const recent: Record<string, [string, string[]][]> = {}; // team id -> [date, lineup] per game
@@ -70,10 +70,27 @@ export function aggregate(seriesStates: any[], since = ''): Stats {
       if (a.type !== 'ban') picked[t.id].push(c);
       const seq = Number(a.sequenceNumber);
       if (firstId && seq >= 1 && seq <= 20) {
-        const ph = (byId[t.id].phases ??= [[{}, {}, {}, {}], [{}, {}, {}, {}]])[pos(t)][phaseOf(seq)];
-        ph[c] = (ph[c] ?? 0) + 1;
+        for (const ts of [byId[t.id], out.global]) { // team habit, and everyone's (the phase feature)
+          const ph = (ts.phases ??= [[{}, {}, {}, {}], [{}, {}, {}, {}]])[pos(t)][phaseOf(seq)];
+          ph[c] = (ph[c] ?? 0) + 1;
+        }
       }
     }
+
+    // the draft as played, for the tracker page
+    const blue = sides.find((t: any) => t.side === 'blue') ?? sides[0];
+    const ts = [blue, sides.find((t: any) => t !== blue)];
+    const by = (t: any, type: string) => actions.filter((a: any) => a.drafter?.id === t.id && (a.type === 'ban') === (type === 'ban'))
+      .sort((a: any, b: any) => Number(a.sequenceNumber) - Number(b.sequenceNumber)).map((a: any) => key(a.draftable?.name ?? '')).filter(Boolean);
+    const order = actions.filter((a: any) => a.type !== 'ban' && Number(a.sequenceNumber) <= 20)
+      .sort((a: any, b: any) => Number(a.sequenceNumber) - Number(b.sequenceNumber)).map((a: any) => key(a.draftable?.name ?? ''));
+    const picks = ts.map(t => t.laneOrder?.length === 5 && t.laneOrder.every(Boolean) ? t.laneOrder.map(key) : by(t, 'pick')) as [string[], string[]];
+    out.drafts!.push({
+      at: g.startedAt ?? '', league: ss.league ?? '', split: ss.split ?? '', patch: g.patch ?? '', week: 0,
+      teams: [teamName(ts[0].name), teamName(ts[1].name)], win: ts[0].won ? 0 : 1, first: firstId === ts[1].id ? 1 : 0,
+      bans: [by(ts[0], 'ban'), by(ts[1], 'ban')],
+      picks, slot: picks.map(p => p.map(c => order.indexOf(c) + 1)) as [number[], number[]],
+    });
 
     const [x, y] = sides;
     for (const [me, them] of [[x, y], [y, x]]) {
@@ -157,6 +174,11 @@ export function aggregate(seriesStates: any[], since = ''): Stats {
       return Object.entries(n).sort((a, b) => b[1] - a[1])[0][0];
     });
   }
+  // week of the split: calendar weeks (Monday start) counted from the split's first game
+  const monday = (d: string) => { const t = Date.parse(d.slice(0, 10)); return t - ((new Date(t).getUTCDay() + 6) % 7) * 864e5; };
+  const start: Record<string, number> = {};
+  for (const d of out.drafts!) start[d.league + d.split] ??= monday(d.at);
+  for (const d of out.drafts!) d.week = Math.round((monday(d.at) - start[d.league + d.split]) / (7 * 864e5)) + 1;
   // one-off pairs are noise and most of the file size
   for (const pairs of [out.synergy!, out.duos!]) for (const a of Object.keys(pairs)) {
     for (const [b, [n]] of Object.entries(pairs[a])) if (n < 2) delete pairs[a][b];
@@ -228,7 +250,8 @@ export async function loadStates(dir: string, since = '', lpOnly = false, refres
   for (const [i, r] of rows.entries()) {
     if (since && r[3] < since) continue;
     const s = readSeries(join(dir, r[5]));
-    if (s) states.push({ ...s, league: r[1].split(' - ')[0] }); // event "LCK - Split 2 2025" -> "LCK"
+    const [league, split = ''] = r[1].split(' - '); // event "LCK - Split 2 2025" -> "LCK", "Split 2 2025"
+    if (s) states.push({ ...s, league, split: split.startsWith(league) ? split : `${league} ${split}` });
     if (i % 50 === 0) console.log(`${i}/${rows.length} ${r[1]}`);
   }
   // LCK after GRID's last LCK day comes from Leaguepedia, so no game is counted twice.
@@ -241,6 +264,10 @@ export async function loadStates(dir: string, since = '', lpOnly = false, refres
   // chronological, so each team's latest name wins
   const start = (s: any) => s.games?.[0]?.startedAt ?? '';
   states.sort((a, b) => start(a).localeCompare(start(b)));
+  // GRID files carry no patch: take the latest Leaguepedia game's patch on or before that date.
+  // ponytail: one patch for all regions, off by one where a league lags a patch behind
+  let patch = '';
+  for (const s of states) for (const g of s.games ?? []) g.patch ? (patch = g.patch) : (g.patch = patch);
   return { states, lp, worlds };
 }
 

@@ -30,7 +30,13 @@ export type Stats = {
   lanes?: Record<string, Record<string, [number, number]>>; // like matchups, same-lane opponents only
   synergy?: Record<string, Record<string, [number, number]>>; // same-team pairs: [games together, wins]
   duos?: Record<string, Record<string, [number, number]>>; // like synergy, lane partners only (see LINKS)
+  drafts?: Draft[]; // every game's draft, oldest first (the draft tracker page)
 };
+// One game. Index 0 = blue side, 1 = red. Champion keys (see key()). picks are in role order
+// (top..support) when roles are known, else in pick order; slot[s][i] = when picks[s][i] was picked,
+// 1-10 across both teams (0 = unknown). week = calendar week of the split (1 = its first).
+export type Draft = { at: string; league: string; split: string; patch: string; week: number;
+  teams: [string, string]; win: 0 | 1; first: 0 | 1; bans: [string[], string[]]; picks: [string[], string[]]; slot: [number[], number[]] };
 
 // The meta to judge a draft by: the teams' own league's recent games when both share one, that
 // league's data is current (window within 45 days of the newest) and big enough (100+ games),
@@ -71,12 +77,18 @@ export function predictNext(t: TeamStats, side: 0 | 1, seq: number, skip: (c: st
 //   enemy:   ban only: how often the enemy picks it (ban what they play)
 //   pair:    usual lane partner of a champion already locked (own for picks, enemy's for bans)
 //   open:    its role is still open (own team for picks, enemy for bans after their picks start)
-export const FEATURES = ['habit', 'team', 'meta', 'hot', 'enemy', 'pair', 'open'] as const;
-export type NextCtx = { team?: TeamStats; enemy?: TeamStats; pos: 0 | 1; seq: number; kind: 'ban' | 'pick'; allies: string[]; enemies: string[] };
+//   phase:   everyone's recent share of it in this phase from this draft position (blind vs counter picks)
+//   again:   ban only: this team banned it in an earlier game of the series
+//   answer:  how often it's played in lane into an enemy pick already locked (picks: counter-pick),
+//            or into one of our own picks (bans: take away their answer)
+export const FEATURES = ['habit', 'team', 'meta', 'hot', 'enemy', 'pair', 'open', 'phase', 'again', 'answer'] as const;
+export type NextCtx = { team?: TeamStats; enemy?: TeamStats; pos: 0 | 1; seq: number; kind: 'ban' | 'pick'; allies: string[]; enemies: string[]; again?: string[] };
 export function nextFeatures(st: Stats, meta: TeamStats, x: NextCtx, skip: (c: string) => boolean) {
   const per = (t: TeamStats | undefined, c: string, f: (s: ChampStat) => number) => t && t.champs[c] ? f(t.champs[c]) / Math.max(t.games, 1) : 0;
   const hab = x.team?.phases?.[x.pos]?.[phaseOf(x.seq)] ?? {};
   const habTotal = Object.entries(hab).reduce((a, [c, n]) => a + (skip(c) ? 0 : n), 0) || 1;
+  const ph = meta.phases?.[x.pos]?.[phaseOf(x.seq)] ?? {};
+  const phTotal = Object.entries(ph).reduce((a, [c, n]) => a + (skip(c) ? 0 : n), 0) || 1;
   const roleOf = (t: TeamStats | undefined, c: string) => {
     let best = -1, most = 0;
     t?.pools?.forEach((p, r) => { if ((p[c]?.[0] ?? 0) > most) { most = p[c][0]; best = r; } });
@@ -89,6 +101,11 @@ export function nextFeatures(st: Stats, meta: TeamStats, x: NextCtx, skip: (c: s
     return tot ? (st.duos?.[a]?.[c]?.[0] ?? 0) / tot : 0;
   }));
   const ban = x.kind === 'ban';
+  const vs = ban ? x.allies : x.enemies;
+  const answer = (c: string) => Math.max(0, ...vs.map(a => {
+    const tot = Object.values(st.roles?.[a] ?? [0]).reduce((s, n) => s + n, 0);
+    return tot ? (st.lanes?.[a]?.[c]?.[0] ?? 0) / tot : 0;
+  }));
   return Object.keys(meta.champs).filter(c => !skip(c)).map(champ => ({ champ, f: [
     (hab[champ] ?? 0) / habTotal,
     per(x.team, champ, s => ban ? s.bans : s.picks),
@@ -97,11 +114,15 @@ export function nextFeatures(st: Stats, meta: TeamStats, x: NextCtx, skip: (c: s
     ban ? per(x.enemy, champ, s => s.picks) : 0,
     share(champ),
     filled.has(roleOf(sideTeam, champ)) ? 0 : 1,
+    (ph[champ] ?? 0) / phTotal,
+    ban && x.again?.includes(champ) ? 1 : 0,
+    answer(champ),
   ] }));
 }
-// Fitted by `npm run backtest` on Worlds 2025 (stats: the 2 months of league games before it);
-// tested on Worlds 2026: see the README's backtest table.
-export const NEXT_WEIGHTS: Record<'ban' | 'pick', number[]> = { ban: [0.5, 0.25, 0, 1, 1, 1, 1], pick: [0, 1, 1, 1, 0, 1, 1] };
+// Fitted by `npm run backtest` with rolling stats (the 2 months before each game, as the app computes
+// them): bans on Worlds 2025, picks on the league games of the 2 months before Worlds 2026 (each the
+// better of the two fits); tested on Worlds 2026: see the README's backtest table.
+export const NEXT_WEIGHTS: Record<'ban' | 'pick', number[]> = { ban: [2, 0.5, 0.5, 0.5, 1, 4, 4, 2, 1, 1], pick: [0, 0.5, 0.5, 0.5, 0, 2, 2, 1, 0, 1] };
 export function rankNext(st: Stats, meta: TeamStats, x: NextCtx, skip: (c: string) => boolean, w = NEXT_WEIGHTS[x.kind], max = 5) {
   return nextFeatures(st, meta, x, skip).map(({ champ, f }) => ({ champ, f: f.map((v, i) => v * w[i]), score: f.reduce((s, v, i) => s + v * w[i], 0) }))
     .sort((a, b) => b.score - a.score).slice(0, max);

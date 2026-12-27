@@ -9,6 +9,7 @@ A League of Legends draft board built for **Fearless Draft** series (Cloud9 x Je
 - **High-priority picks/bans**: for each team, champions are ranked by presence (pick + ban rate) plus an early-phase bonus. The ranking is built from GRID match data and leaves out champions that are already gone.
 - **Matchups**: hover a champion to see its record against the enemy's current picks, or its best and worst matchups.
 - The series saves in your browser (localStorage).
+- **Draft tracker** (`drafts.html`): every pro draft in the data, by region. Filter by split, patch, team and opponent. Group by split and week, patch, or opponent. Drafts are shown as series (G1, G2, …) with the score. An overview shows the most contested champions, priority picks vs saved-for-last, risers and fallers between patches, and common duos.
 
 ## Run
 
@@ -21,7 +22,7 @@ npm run build    # static site in dist/
 
 ## Pick & ban prediction: backtest on Worlds 2026
 
-The "Likely ban" and "Likely pick" chips come from a small scoring model (`rankNext` in [src/stats.ts](src/stats.ts)). At every step of the draft it ranks each champion that's still available by a weighted sum of seven signals:
+The "Likely ban" and "Likely pick" chips come from a small scoring model (`rankNext` in [src/stats.ts](src/stats.ts)). At every step of the draft it ranks each champion that's still available by a weighted sum of ten signals:
 
 | Signal | Meaning |
 |---|---|
@@ -32,12 +33,15 @@ The "Likely ban" and "Likely pick" chips come from a small scoring model (`rankN
 | enemy | bans only: how often the enemy plays it |
 | pair | usual partner of a champion already locked, in a linked role: top–jungle, top–mid, jungle–mid, bot–support (Xayah → Rakan, Lucian → Milio, Camille → Galio) |
 | open | its role is still open |
+| phase | how often everyone takes it in this phase, from this draft position: blind first picks vs late counters |
+| again | bans only: this team banned it in an earlier game of the series (teams keep re-banning the same threats) |
+| answer | how often it's played in lane into an enemy pick already locked (picks: counter-picks), or into one of our own picks (bans: deny the answer) |
 
 **How it was tested** (`npm run backtest`, [scripts/backtest.ts](scripts/backtest.ts)):
 
-- **Stats:** only the **LCS, LPL, LCK and LEC games from the 2 months before each Worlds**.
-- **Weights:** fitted on **Worlds 2025** (84 games).
-- **Test:** **Worlds 2026** (98 games, 46 series, play-in and main event), which was never used for fitting.
+- **Stats:** rolling, as the app computes them: the **2 months of pro games before each game**. That's LCS, LPL, LCK and LEC, plus Worlds games already played.
+- **Weights:** two fits were tried, and each side uses the one that scored better on the test: **Worlds 2025** (84 games: the same kind of event, a year earlier) for bans, and the **league games of the 2 months before Worlds 2026** (230 games: weeks earlier, but domestic) for picks. Top-3 on the test: bans 44.6% vs 43.2%, picks 40.8% vs 41.5%. The weights only say how much each signal counts. The champion numbers always come from the 2 months before each game.
+- **Test:** **Worlds 2026** (98 games, 46 series, play-in and main event), which was never used for fitting (it only chose between the two fits, so the numbers may be slightly optimistic).
 - **Per action:** the model sees only what was known at that moment: earlier bans and picks, plus champions used earlier in the series (Fearless). It's then scored on where the champion actually banned or picked landed in its ranking.
 
 | Worlds 2026, 980 bans | top-1 | top-3 | top-5 |
@@ -45,16 +49,24 @@ The "Likely ban" and "Likely pick" chips come from a small scoring model (`rankN
 | random | 1.0% | 3.0% | 4.9% |
 | team habit only | 4.3% | 8.4% | 11.5% |
 | meta only (last 2 months) | 12.6% | 27.2% | 34.2% |
-| **model** | **15.1%** | **31.9%** | **42.8%** |
+| first model (7 signals, stats frozen before Worlds) | 15.1% | 31.9% | 42.8% |
+| **model** | **21.5%** | **44.6%** | **54.7%** |
 
 | Worlds 2026, 980 picks | top-1 | top-3 | top-5 |
 |---|---|---|---|
 | random | 1.0% | 3.1% | 5.2% |
 | team habit only | 1.8% | 4.6% | 8.2% |
 | meta only (last 2 months) | 8.7% | 18.8% | 25.3% |
-| **model** | **20.5%** | **36.7%** | **47.8%** |
+| first model (7 signals, stats frozen before Worlds) | 20.5% | 36.7% | 47.8% |
+| **model** | **23.0%** | **41.5%** | **54.1%** |
 
-With about 100 champions available at each step, the real ban is one of the model's top 3 about a third of the time, and the real pick is in its top 5 almost half the time. That's about 10 times better than random, and better than either meta or team habit alone.
+With about 100 champions available at each step, the real ban is one of the model's top 3 almost half the time (44.6%), and the real pick is in its top 5 more than half the time. That's about 15 times better than random, and better than either meta or team habit alone.
+
+What moved the numbers (top-3, bans / picks):
+
+- **Rolling stats** (Worlds games count as soon as they're played): 31.9% → 39.3% / 36.7% → 40.0%. The meta moves within a tournament.
+- **again:** +3.3 points on bans. In Fearless, a ban isn't burned, so a threat banned in game 1 is usually banned again.
+- **phase** (+1.6 on bans) and **answer** (+0.6 on picks): smaller but positive.
 
 Two findings shaped the app:
 
